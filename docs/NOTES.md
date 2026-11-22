@@ -680,3 +680,25 @@ Disassembly of `work/disc/3S/A0SYS.BIN` (base `0x060b0000`) verified the remaini
   - `gameplay-2p-bird.txt` (4,200f, no test writes, end mode `05`, `517,061,601` compiled blocks, hash-log SHA-256 `6a30486d899ad05f1b735fa05641cad0a85cedf110ef132f26571e41fa100656`): `work/astal/coverage-gameplay-2p-bird-ci0qkz9p/report.json`.
   - `gameplay-probe.txt` regression (3,600f, no test writes, end mode `05`, `438,657,151` compiled blocks, unchanged hash-log SHA-256 `774b815c66220b85b3c7708f0b455cd7bcf10e5321834d24bed651297261aa23`): `work/astal/coverage-gameplay-probe-tu9gt6fh/report.json`.
 
+### Post-load boss & action-stage gameplay coverage (`scenes-play/`, 8 scenes on Linux)
+
+Added 8 deterministic 5,400-frame post-load gameplay/combat/2P-bird/pause movies under `games/astal/movies/scenes-play/` (keeping `games/astal/movies/scenes/r*.txt` untouched; all require `--test-write 637:060DBB82:0004`): all 5 boss rounds (`r14`, `r23`, `r43`, `r53`, `r64`) and 3 representative action stages (`r22`, `r31`, `r41`).
+
+Unioning the 8 isolated recordings (`work/astal/probe-scenes-play/<scene>/blocks.txt`) into `work/astal/blocks.txt` yields **79,762 records (+5,952 new) at 58,259 addresses**, with **15,779 multi-version addresses** (SHA-256 `e4d2d1f53c2f41ae0fc85d0d63103c9aa3500c6f097c60d7dd3201309f641851`). Conservative generation (`--max-function-blocks 1`) emits **1,080,540 instructions** across 200 files, zero fused functions, zero skipped blocks.
+
+All 8 `scenes-play` movies pass full Linux `tools/check_coverage.py` parity suites (interpreter, block-only, and 3 native replays each; 40 runs / 216,000 frames total) with zero interpreter fallbacks, zero single-stepped instructions, zero lifted routines, exact hash and PNG matches, clear code-write audits, and zero unknown CD commands:
+
+| Movie | Frames | New blocks found | End mode | Compiled blocks / native run | Hash-log SHA-256 | Linux report |
+|---|---:|---:|---:|---:|---|---|
+| `scenes-play/r14.txt` | 5,400 | +821 | `06` | 662,787,909 | `e5ee256dc72f54f9a0cc15200e4f703eae41e27cdc8abe71a2d5fea648162484` | `work/astal/coverage-r14-05j9ylv3/report.json` |
+| `scenes-play/r23.txt` | 5,400 | +190 | `05` | 651,896,697 | `a6f965749db782ad2df69e7f8e701e94831058d2c6d40759d9cc6e33f0226b0f` | `work/astal/coverage-r23-bl9266w2/report.json` |
+| `scenes-play/r43.txt` | 5,400 | +372 | `09` | 645,803,727 | `337d4941ddd36f2e22c4fe0c0714d499114faad073c1be1295613ea39b24d864` | `work/astal/coverage-r43-zs088nph/report.json` |
+| `scenes-play/r53.txt` | 5,400 | +518 | `08` | 649,469,150 | `bcc82e652e34bdcf153384658a1c1f4917eeeeb10a4123cdcf8ba33bdc308afb` | `work/astal/coverage-r53-fdd16snw/report.json` |
+| `scenes-play/r64.txt` | 5,400 | +635 | `09` | 636,952,524 | `8032078bb9971c3439106b40b3cf2fb6322144e71b8c2693ea3aca593ad5d948` | `work/astal/coverage-r64-4sbwcdhv/report.json` |
+| `scenes-play/r22.txt` | 5,400 | +549 | `09` | 656,033,030 | `4f3cf6aa5a57e8d0253116dfc10d3a657d63f46013ccccb32ffdec7ea6461516` | `work/astal/coverage-r22-iqh25ykg/report.json` |
+| `scenes-play/r31.txt` | 5,400 | +199 | `05` | 647,875,375 | `a3571ca22857da3da570f0a9c367b9f674cf8148a76014fa0420847acd28a4bc` | `work/astal/coverage-r31-4x9u3mmq/report.json` |
+| `scenes-play/r41.txt` | 5,400 | +1162 | `08` | 657,624,389 | `65d9beef81ccf3751e81fe0457462cb386284f2406064560e1def18f22b814cc` | `work/astal/coverage-r41-nnf0qc2o/report.json` |
+
+Note: `r22`, `r43`, `r53`, `r64`, `r41` transition to mode `08`/`09` after stage/boss timeout or player death during the 5,400-frame script; `r14` remains in mode `06` and `r23`/`r31` transition into mode `05`. Remaining post-load action stages (`r12`, `r13`, `r21`, `r24`, `r33`, `r42`, `r51`) and checkpoint Windows/Wine validation for the expanded database remain open.
+
+
