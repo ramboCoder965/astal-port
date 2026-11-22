@@ -883,6 +883,12 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - Audio alignment (`audio.wav` vs `1200f` `SATRECOMP_AUDIO_DUMP`): `lag_seconds=2.8` (`123,480` frames), `envelope_corr=0.5369` (Mednafen includes the Saturn BIOS chime), `ref_rms=0.023068` vs `cand_rms=0.023768` (`rms_ratio=1.0304`, within 3%).
 - Checked `emulator/ymir-linux-x86_64-AVX2-v0.4.1/ymir-sdl3 --help`: Ymir has no headless/CLI frame or audio dump flags.
 
+### Milestone 7 Action-Based Default Gamepad & P2 Keyboard Bindings (`tools/patches/satrecomp-astal-bindings.patch`)
+
+- Updated `third_party/eval/satrecomp/port/bindings.h` (exported and reverse-check verified in `tools/patches/satrecomp-astal-bindings.patch`):
+  - **Gamepad defaults (Astal Type 0 action-based)**: `C`/Jump = South, `B`/Attack = West, `A`/Bird = East, `X` = North, `Y` = Left Shoulder, `Z` = Right Shoulder, `L`/`R` = Triggers, `Start` = Start.
+  - **P2 keyboard defaults** (non-colliding with P1, look keys, and frontend hotkeys): `T/G/F/H` directions, `Right Shift` Start, `V/B/N` (`A/B/C`), `M/,/.` (`X/Y/Z`), `R/Y` (`L/R`), enabling 2P bird mode and the two-controller Secret Mode code without a second pad.
+
 
 
 

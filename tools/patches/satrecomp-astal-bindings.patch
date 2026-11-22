@@ -1,0 +1,50 @@
+diff --git a/port/bindings.h b/port/bindings.h
+index e83802f..20d6de7 100644
+--- a/port/bindings.h
++++ b/port/bindings.h
+@@ -102,19 +102,27 @@ inline uint16_t ActionBits(int action) {
+ }
+ 
+ // The layout with nothing chosen. Keyboard, player 1: arrows; Return Start; Z X C are A B C; A S D are
+-// X Y Z; Q E are L R. Player 2 has no keys until some are chosen. A gamepad: the three lower Saturn buttons
+-// A B C on West, South, East; X Y Z on left shoulder, North, right shoulder; L R on the triggers.
++// X Y Z; Q E are L R. Keyboard, player 2: T G F H directions; Right Shift Start; V B N are A B C;
++// M , . are X Y Z; R Y are L R. A gamepad (action-based for Astal Type 0): C/Jump on South, B/Attack on
++// West, A/Bird on East; X Y Z on North, left shoulder, right shoulder; L R on the triggers.
+ inline const recomp::BindTable &BindingTable() {
+-    static constexpr SDL_Scancode kKeys[kBoundActionCount] = {
+-        SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RETURN,
+-        SDL_SCANCODE_Z,  SDL_SCANCODE_X,    SDL_SCANCODE_C,    SDL_SCANCODE_A,     SDL_SCANCODE_S,
+-        SDL_SCANCODE_D,  SDL_SCANCODE_Q,    SDL_SCANCODE_E,
++    static constexpr SDL_Scancode kKeys[kBoundPlayers][kBoundActionCount] = {
++        {
++            SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT, SDL_SCANCODE_RETURN,
++            SDL_SCANCODE_Z,  SDL_SCANCODE_X,    SDL_SCANCODE_C,    SDL_SCANCODE_A,     SDL_SCANCODE_S,
++            SDL_SCANCODE_D,  SDL_SCANCODE_Q,    SDL_SCANCODE_E,
++        },
++        {
++            SDL_SCANCODE_T,      SDL_SCANCODE_G, SDL_SCANCODE_F,      SDL_SCANCODE_H, SDL_SCANCODE_RSHIFT,
++            SDL_SCANCODE_V,      SDL_SCANCODE_B, SDL_SCANCODE_N,      SDL_SCANCODE_M, SDL_SCANCODE_COMMA,
++            SDL_SCANCODE_PERIOD, SDL_SCANCODE_R, SDL_SCANCODE_Y,
++        },
+     };
+     static constexpr PadInput kPad[kBoundActionCount] = {
+         {SDL_GAMEPAD_BUTTON_DPAD_UP, -1},       {SDL_GAMEPAD_BUTTON_DPAD_DOWN, -1}, {SDL_GAMEPAD_BUTTON_DPAD_LEFT, -1},
+-        {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, -1},    {SDL_GAMEPAD_BUTTON_START, -1},     {SDL_GAMEPAD_BUTTON_WEST, -1},
+-        {SDL_GAMEPAD_BUTTON_SOUTH, -1},         {SDL_GAMEPAD_BUTTON_EAST, -1},      {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, -1},
+-        {SDL_GAMEPAD_BUTTON_NORTH, -1},         {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, -1},
++        {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, -1},    {SDL_GAMEPAD_BUTTON_START, -1},     {SDL_GAMEPAD_BUTTON_EAST, -1},
++        {SDL_GAMEPAD_BUTTON_WEST, -1},          {SDL_GAMEPAD_BUTTON_SOUTH, -1},     {SDL_GAMEPAD_BUTTON_NORTH, -1},
++        {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, -1}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, -1},
+         {-1, SDL_GAMEPAD_AXIS_LEFT_TRIGGER},    {-1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER},
+     };
+     static const struct Table {
+@@ -122,7 +130,7 @@ inline const recomp::BindTable &BindingTable() {
+         recomp::BindTable table;
+         Table() {
+             for (int action = 0; action < kBoundActionCount; action++) {
+-                actions[action] = {kBoundActions[action].name, kBoundActions[action].title, {kKeys[action], SDL_SCANCODE_UNKNOWN}, {kPad[action], kPad[action]}};
++                actions[action] = {kBoundActions[action].name, kBoundActions[action].title, {kKeys[0][action], kKeys[1][action]}, {kPad[action], kPad[action]}};
+             }
+             const PadInput none{-1, -1};
+             for (size_t i = 0; i < Combos().size(); i++) {

@@ -84,3 +84,9 @@ Per `PLAN.md` Milestone 7 Item 3, modern gamepads map **by action** (for in-game
 | Movement / Aim | D-Pad | D-Pad + Left Stick (deadzone + 8-way gate) |
 
 Player 2 bindings must remain accessible on keyboard (even when only one gamepad is connected) so 2P bird mode and the two-controller Secret Mode code stay enterable.
+
+### Implemented Default Bindings (`third_party/eval/satrecomp/port/bindings.h`, `tools/patches/satrecomp-astal-bindings.patch`)
+
+- **Gamepad (P1 & P2)**: `C` = South, `B` = West, `A` = East, `X` = North, `Y` = Left Shoulder, `Z` = Right Shoulder, `L`/`R` = Left/Right Trigger, `Start` = Start, D-pad = D-pad.
+- **Keyboard P1**: Arrows (`Up/Down/Left/Right`), `Return` (`Start`), `Z/X/C` (`A/B/C`), `A/S/D` (`X/Y/Z`), `Q/E` (`L/R`).
+- **Keyboard P2**: `T/G/F/H` (`Up/Down/Left/Right`), `Right Shift` (`Start`), `V/B/N` (`A/B/C`), `M/,/.` (`X/Y/Z`), `R/Y` (`L/R`).
