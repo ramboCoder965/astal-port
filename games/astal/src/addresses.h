@@ -128,4 +128,8 @@ inline constexpr std::uint32_t kCurrentHpByte = 0x060dbd38;           // 8-bit H
 inline constexpr std::uint32_t kMaxHpByte = 0x060dbd39;               // 8-bit max HP (USA hardcoded 3)
 inline constexpr std::uint32_t kReserveLivesByte = 0x060dbd3a;        // 8-bit remaining reserve lives (copied from kLivesSettingLong)
 
+// Valid only while R94.BIN owns the overlay at 06002000 (mode 08 normal title screen).
+inline constexpr std::uint32_t kR94TitleMenuUpdate = 0x060253d0;
+inline constexpr std::uint32_t kR94StageSelectLabel = 0x0603eeb0;
+
 } // namespace astal

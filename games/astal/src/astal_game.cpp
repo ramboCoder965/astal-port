@@ -6,6 +6,7 @@
 #include "game.h"
 #include "lift.h"
 #include "state.h"
+#include "visual_test.h"
 
 #include <cstdint>
 
@@ -21,9 +22,11 @@ void OnState(satrecomp::Archive &ar) {
     ar.Pod(g_prevMode);
     ar.Pod(g_vhsTriggered);
     ar.Pod(g_debugWasEnabled);
+    astal::VisualTestOnState(ar);
 }
 
 void OnFrame() {
+    astal::VisualTestOnFrame();
     uint16_t mode = satrecomp::Ram16(astal::kModeWord);
 
     const bool anyEnabled = satrecomp::FeatureOn("alt_title") ||
@@ -125,6 +128,7 @@ void satrecomp::RegisterGame() {
         "Use the Japanese release's 5 life points and unlimited continues instead of the USA 3 HP and 1 continue limit.",
         0,
     });
+    astal::RegisterVisualTest();
 
     game.frame = OnFrame;
     game.state = OnState;

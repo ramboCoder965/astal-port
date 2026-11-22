@@ -861,6 +861,14 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - Added `m_spritesCopy` (`video/gpu.h`, `video/gpu.cpp`), batched RMW copy-pass snapshots before `MSB ON` / `shadow` / `half-transparent` quads, implemented `MSB ON` (`dst | 0x8000u`), `shadow`, and `half-transparent` in `video/shaders/quad.frag`, removed `m_gpuNotDone++` from `video/vdp1.cpp`, regenerated `video/shaders.inc`, and updated `tools/patches/satrecomp-vdp2-color-calc.patch` (reverse-check verified).
   - Rebuilt Linux (`build/astal-dev/astal`) and Windows (`build/astal-windows/astal.exe`); `gameplay-probe.txt` (`3,600`f, `work/astal/coverage-gameplay-probe-vm74ajbp/report.json`) retains exact `hash_log_sha256` (`0863fb587211cb87a0e9cf938b03409c772b8d8973c3ef0d827788ab623ca0ac`, `0` fallbacks). Re-verification of `--video gpu` Stage 1 shadow logged in `docs/HUMAN_CHECKS.md`.
 
+### Temporary Developer `VISUAL TEST` Title-Screen Menu (`games/astal/src/visual_test.{h,cpp}`)
+
+- Added an isolated temporary developer module (`games/astal/src/visual_test.{h,cpp}`, gated by `ASTAL_ENABLE_VISUAL_TEST 1`) wired into `games/astal/src/astal_game.cpp`.
+- Active automatically in interactive desktop window mode (and opt-in via `--features visual_test` for headless tests); completely inactive in default headless test runs.
+- In `mode 08` (`R94.BIN`), unlocks the third title menu slot (`kStageSelectUnlockedFlag = 1`), patches the in-RAM `"STAGE SELECT"` string at `0x0603eeb0` (`kR94StageSelectLabel`) to `"VISUAL TEST\0"`, and watches the title menu object (`0x060253d0`) for state `4` (item 2 confirmed).
+- Opens a `SetHud()` two-tab overlay (`Effects Showcase` with 15 real effect-focused scenes including `R11` shadows, `R22` water, `R12` mist/glow, `R41` CC, bosses `R14`/`R23`/`R43`/`R53`/`R64`, `APT`/`BPT`, and `R91`/`LOG` logos; `Stage Select (25)` with all 25 verified `R*.BIN` scenes), navigated with D-pad/A/B/C/Start while `LiftPadRead` (`0x060b804c`, `0x1C63039393F223D9ull`) suppresses underlying `R94.BIN` input only while the overlay is open.
+- Verified Linux (`build/astal-dev/astal`) and Windows (`build/astal-windows/astal.exe`) builds, unchanged `boot.txt` all-off determinism (`60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, `0` lifted, `work/astal/coverage-boot-30hevm3s/report.json`), and end-to-end headless navigation (`VISUAL TEST` -> `Water & Transparency [R22]` -> `mode=6, round=2, stage=2, R22.BIN` loaded at `0x06002000`).
+
 
 
 
