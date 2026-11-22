@@ -1,0 +1,13 @@
+diff --git a/port/main.cpp b/port/main.cpp
+index 7b55951..a38fea8 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -1464,6 +1528,8 @@ int main(int argc, char **argv) {
+             p.exportTest = next();
+         } else if (a == "--features") {
+             o.features = next();
++        } else if (a == "--test-invulnerable") {
++            o.features = o.features.empty() ? "test_invulnerable" : o.features + ",test_invulnerable";
+         } else if (a == "--fullscreen") {
+             o.fullscreen = true;
+         } else if (a == "--scale") {

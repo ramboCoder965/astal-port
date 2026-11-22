@@ -927,6 +927,18 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - `scenes-play/r12.txt` (`3,600`f, `work/astal/coverage-r12-evjnq69e/report.json`): passes all 5 runs (`0` fallbacks, `warnings=[]`, `hash_log_sha256=94190497882fa4616223d40bbb3036e39d04f2d5c73e10f9dc291a555a588f2c`); `frame-002400.png` changed on `17,334/71,680` px (`max_delta=115`, `bbox=[136, 0, 302, 168]`) vs pre-`SFCCMD` `coverage-r12-_w9w2u6u`.
   - Software vs GPU parity (`--internal-scale 1 --output 320x224` `@f2400`): `r12` `MAD=0.1056` (`99.866%` within 8), `r22` `MAD=1.006` (`98.779%` within 8). `31/31` Python unit tests pass.
 
+### Testing-Only Player Invulnerability (`--test-invulnerable` & Visual Test `X` Toggle) & Regression Matrix
+
+- **Address byte-order fix (`games/astal/src/addresses.h`)**: Traced `0x060dbd38..0x060dbd3a` with `SATRECOMP_PEEK` across `r43.txt` and `r22.txt`: `0x060dbd38` is `kReserveLivesByte` (`3 -> 2 -> 1`), `0x060dbd39` is `kCurrentHpByte` (`3 -> 2 -> 1 -> 0`), and `0x060dbd3a` is `kMaxHpByte` (`3`).
+- **Implemented `--test-invulnerable` (`port/main.cpp` -> `tools/patches/satrecomp-test-invulnerable.patch`, reverse-check verified) and `test_invulnerable` / `X` toggle in `games/astal/src/visual_test.cpp`**:
+  - Default OFF; active only when `--test-invulnerable` / `--features test_invulnerable` is passed or toggled ON with `X` in `VISUAL TEST` (`[INVULN: ON/OFF]`).
+  - Restores `kCurrentHpByte = kMaxHpByte`, `kReserveLivesByte >= 3`, and `kContinuesUsedLong = 0` in modes `05`/`06` without altering movement, attacks, hit animations, enemy AI, or RNG.
+- **Verified**:
+  - `boot.txt` (`900`f, `work/astal/coverage-boot-0m0atfug/report.json`): unchanged `hash_log_sha256` (`60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`), `0` fallbacks.
+  - Extended 5,400f `scenes-play/r43.txt` boss survival: without invulnerability `end_mode=9` (death/Game Over); with `--test-invulnerable` (both `--video software` and `--video gpu`) and via `VISUAL TEST` `X` toggle, `end_mode=6, hp=3/3, lives=3`.
+  - Software vs GPU `@f2400` regression matrix (`--internal-scale 1 --output 320x224`): `R11` `MAD=0.0385` (`99.854%` <=8), `R41` `MAD=0.0339` (`99.933%` <=8), `R42` `MAD=0.0240` (`99.967%` <=8), `R64` `MAD=1.1199` (`96.914%` <=8, remaining delta from unimplemented GPU BG sprite-window cutout).
+- **Mednafen `R12`/`R22` reference status**: Mednafen Saturn lacks headless stage-jump input scripting/RAM-cheat CLI automation for arbitrary mid-game stages, so `R12`/`R22` Software-vs-GPU parity is verified while direct Mednafen frame-locked `R12`/`R22` captures remain an open human/interactive check (`docs/HUMAN_CHECKS.md`).
+
 
 
 

@@ -124,9 +124,9 @@ inline constexpr std::uint32_t kPad1ControlTypeLong = 0x060dbbec;    // 32-bit B
 inline constexpr std::uint32_t kPad2ControlTypeLong = 0x060dbbf0;    // 32-bit BE longword (0..5)
 inline constexpr std::uint32_t kStageSelectUnlockedFlag = 0x060dbcb8; // 32-bit BE longword (0 or 1; set on Title Menu after P1 Stage Select code)
 inline constexpr std::uint32_t kContinuesUsedLong = 0x060dbd34;       // 32-bit BE longword (R95.BIN 0x0602bb04 checks >= 1 for USA continue limit)
-inline constexpr std::uint32_t kCurrentHpByte = 0x060dbd38;           // 8-bit HP (USA hardcoded 3 at 6 sites in kMode05Handler)
-inline constexpr std::uint32_t kMaxHpByte = 0x060dbd39;               // 8-bit max HP (USA hardcoded 3)
-inline constexpr std::uint32_t kReserveLivesByte = 0x060dbd3a;        // 8-bit remaining reserve lives (copied from kLivesSettingLong)
+inline constexpr std::uint32_t kReserveLivesByte = 0x060dbd38;        // 8-bit remaining reserve lives (3 -> 2 -> 1 -> 0)
+inline constexpr std::uint32_t kCurrentHpByte = 0x060dbd39;           // 8-bit HP (3 -> 2 -> 1 -> 0)
+inline constexpr std::uint32_t kMaxHpByte = 0x060dbd3a;               // 8-bit max HP (USA hardcoded 3)
 
 // Valid only while R94.BIN owns the overlay at 06002000 (mode 08 normal title screen).
 inline constexpr std::uint32_t kR94TitleMenuUpdate = 0x060253d0;

@@ -98,14 +98,20 @@ constexpr uint16_t kPadStart = 1u << 11;
 constexpr uint16_t kPadA = 1u << 10;
 constexpr uint16_t kPadC = 1u << 9;
 constexpr uint16_t kPadB = 1u << 8;
+constexpr uint16_t kPadX = 1u << 6;
 
 bool g_menuOpen = false;
 bool g_hudShown = false;
 bool g_hudDirty = true;
+bool g_testInvulnerable = false;
 int g_tab = 0; // 0 = Effects Showcase, 1 = Stage Select (25)
 int g_cursor[2] = {0, 0};
 uint16_t g_prevPad = 0;
 int g_repeatTimer = 0;
+
+bool IsInvulnerableActive() {
+    return g_testInvulnerable || satrecomp::FeatureOn("test_invulnerable");
+}
 
 bool IsVisualTestActive() {
     if (satrecomp::FeatureOn("visual_test")) {
@@ -182,16 +188,17 @@ void UpdateHudOverlay() {
     const int end = std::min(count, start + visible);
 
     std::vector<satrecomp::HudLine> lines;
-    lines.push_back({0.06f, 0.06f, -1,
-                     g_tab == 0 ? "VISUAL TEST  [Effects Showcase]  |  Stage Select (25)"
-                                : "VISUAL TEST   Effects Showcase   | [Stage Select (25)]"});
+    std::string header = g_tab == 0 ? "VISUAL TEST  [Effects Showcase]  |  Stage Select (25)"
+                                    : "VISUAL TEST   Effects Showcase   | [Stage Select (25)]";
+    header += IsInvulnerableActive() ? "   [INVULN: ON]" : "   [INVULN: OFF]";
+    lines.push_back({0.06f, 0.06f, -1, std::move(header)});
     for (int i = start; i < end; i++) {
         const float y = 0.14f + static_cast<float>(i - start) * 0.068f;
         std::string text = (i == cur ? "> " : "  ") + std::string(entries[i].label);
         lines.push_back({0.06f, y, -1, text});
     }
     lines.push_back({0.06f, 0.79f, -1, entries[cur].description});
-    lines.push_back({0.06f, 0.87f, -1, "Up/Down: Select  Left/Right: Tab  A/C/Start: Launch  B: Back"});
+    lines.push_back({0.06f, 0.87f, -1, "Up/Down: Select  Left/Right: Tab  X: Invuln  A/C/Start: Launch  B: Back"});
     satrecomp::SetHud(std::move(lines));
     g_hudShown = true;
     g_hudDirty = false;
@@ -207,12 +214,20 @@ void RegisterVisualTest() {
         "Enable the title-screen Visual Test menu in headless runs (always active in desktop window mode).",
         0,
     });
+    satrecomp::TheGame().features.push_back({
+        "test_invulnerable",
+        "Developer",
+        "Testing-only player invulnerability",
+        "Suppress lethal player damage during gameplay and boss tests without altering normal movement, attacks, or enemy AI.",
+        0,
+    });
     satrecomp::RegisterLifts(kVisualTestLifts, 1);
 }
 
 void VisualTestOnState(satrecomp::Archive &ar) {
     ar.Mark(0x56545354u);
     ar.Pod(g_menuOpen);
+    ar.Pod(g_testInvulnerable);
     ar.Pod(g_tab);
     ar.Pod(g_cursor);
     ar.Pod(g_prevPad);
@@ -223,6 +238,19 @@ void VisualTestOnState(satrecomp::Archive &ar) {
 }
 
 void VisualTestOnFrame() {
+    const uint16_t mode = satrecomp::Ram16(kModeWord);
+    if (IsInvulnerableActive() && (mode == 5 || mode == 6)) {
+        uint8_t *curHp = satrecomp::Ram(kCurrentHpByte);
+        uint8_t *maxHp = satrecomp::Ram(kMaxHpByte);
+        if (curHp && maxHp && *maxHp > 0 && *curHp < *maxHp) {
+            *curHp = *maxHp;
+        }
+        if (uint8_t *lives = satrecomp::Ram(kReserveLivesByte); lives && *lives < 3) {
+            *lives = 3;
+        }
+        satrecomp::SetRam32(kContinuesUsedLong, 0);
+    }
+
     if (!IsVisualTestActive()) {
         if (g_menuOpen || g_hudShown) {
             CloseMenu();
@@ -230,7 +258,6 @@ void VisualTestOnFrame() {
         return;
     }
 
-    const uint16_t mode = satrecomp::Ram16(kModeWord);
     if (mode != 8) {
         if (g_menuOpen || g_hudShown) {
             CloseMenu();
@@ -295,6 +322,11 @@ void VisualTestOnFrame() {
 
     if (edge & (kPadLeft | kPadRight)) {
         g_tab ^= 1;
+        g_hudDirty = true;
+    }
+
+    if (edge & kPadX) {
+        g_testInvulnerable = !g_testInvulnerable;
         g_hudDirty = true;
     }
 

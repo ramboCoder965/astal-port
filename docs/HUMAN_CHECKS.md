@@ -66,5 +66,5 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   - When testing on a desktop GPU (Linux Vulkan or Windows D3D12/Vulkan), run `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --video gpu` into Stage 1 (`R11.BIN`) and confirm Astal's ground shadow matches `--video software` (dark, crisp half-brightness shadow) alongside translucent water/mist/glow effects.
 - **Temporary `VISUAL TEST` Title-Screen Menu**:
   - Launch `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"` (either `--video gpu` or `--video software`), press Start on `PRESS START BUTTON`, and select `VISUAL TEST` directly below `OPTIONS`.
-  - Use Up/Down to pick a scene, Left/Right to switch between `Effects Showcase` (15 curated effect scenes) and `Stage Select (25)`, A/C/Start to launch, and B to return to the title menu.
+  - Use Up/Down to pick a scene, Left/Right to switch between `Effects Showcase` (15 curated effect scenes) and `Stage Select (25)`, `X` to toggle testing-only player invulnerability (`[INVULN: ON/OFF]`, also available via `--test-invulnerable` CLI flag), A/C/Start to launch, and B to return to the title menu.
   - Before release, set `ASTAL_ENABLE_VISUAL_TEST 0` in `games/astal/src/visual_test.h` (or remove `visual_test.{h,cpp}`).
