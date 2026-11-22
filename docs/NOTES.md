@@ -608,3 +608,7 @@ The unconfirmed selector UI has its own 1,400-frame full native suite, `work/ast
 ### Completed Wine checkpoint
 
 The already-running 25-scene Wine batch has now completed successfully: the first three pass in `work/astal/scene-checks-7yx6h0wa/report.json`, and the other 22 pass in `work/astal/scene-checks-b5e9od7m/report.json`. Together they cover **25/25** scene entries, each matching all 3,600 hashes and 12 PNG samples, with zero fallbacks and clear audits. All three already-queued normal-path Wine regressions also pass: boot in `work/astal/coverage-boot-2tbqcxsh/report.json`, menu in `work/astal/coverage-menu-start-6ihx1lvh/report.json`, and gameplay probe in `work/astal/coverage-gameplay-probe-a220ucr5/report.json`. No further Windows checks were added. The selector UI's Linux suite is complete; its separate Wine replay can wait for the milestone matrix.
+
+### Windows validation cadence
+
+The owner questioned the time spent on Windows verification. Full cross-builds and the entire Wine movie matrix were being run too frequently while coverage was still growing; this added turnaround without unlocking the next Linux investigation. AGENTS.md and PLAN.md now make Linux the routine development loop, with checkpoint Windows cross-builds/small silent smoke tests and targeted tests for platform-specific changes. Full cross-platform movie parity remains a milestone acceptance requirement and is also appropriate when investigating a demonstrated platform/parity issue. Do not repeat the full Wine matrix for each new discovery.

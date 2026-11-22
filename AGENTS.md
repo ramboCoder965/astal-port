@@ -39,6 +39,7 @@ The sole supported release is **Astal (USA) (3S)**, per the owner. Other disc su
 - Small commits, one topic each, with the check you ran in the message.
 - If a milestone's approach fails twice, write down why in `docs/NOTES.md` and take the fallback named in `PLAN.md` instead of trying a third variation.
 - The host is Linux. Build and test Linux natively. Build Windows by cross-compiling with MinGW-w64 and smoke-test under Wine; the owner does the real-Windows check.
+- Use Linux as the routine development loop. Cross-build Windows and run a small headless/muted Wine smoke test at coherent checkpoints; use affected Windows tests for platform-specific changes. Reserve the full cross-platform movie matrix for milestone acceptance or a demonstrated platform/parity problem. Do not put every coverage discovery or small runtime iteration behind a full Windows rebuild/replay. All milestone acceptance checks still apply.
 
 ## Layout
 

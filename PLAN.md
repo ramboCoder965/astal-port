@@ -56,6 +56,8 @@ The owner asked for Direct3D 11 and also for a native Linux build. Direct3D 11 d
 
 ## Milestone 2 — Coverage: from interpreter to recompiled code
 
+**Iteration cadence:** develop and diagnose on Linux first. Use checkpoint Windows cross-builds and small headless/muted Wine smoke tests during discovery; run affected Windows tests when changing platform-specific behavior. The full Linux/Wine movie matrix below is required for milestone acceptance, rather than after every coverage expansion.
+
 1. Record blocks reached by running headless with scripted input and random input. Write scripted movies that get through the menus and into each stage; use the stage select (button code, or forcing the mode byte) to reach every round, boss and cutscene without playing the whole game.
 2. Translate, rebuild, repeat until the interpreter fallback count stays at zero across all movies.
 3. Handle the awkward cases explicitly and document each: code loaded from disc at run time (the three `*PT.BIN` programs and any overlays), jump tables and computed jumps, self-modifying or copied code, slave SH-2 start-up, SCU DSP use if any.
