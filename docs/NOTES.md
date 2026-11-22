@@ -792,6 +792,17 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - Astal (`work/astal/m3-astal-boot-audio/boot.pcm`): `664,016` frames (`15.0571s`, `rms=0.019543`, `peak=0.158447`, `first_nz=240056`).
   - Nearest 1-fps opening-artwork comparison (`frame-000720.png` vs `sec-023.png`): `mean_abs_delta=20.128582`, `max_delta=248` (reflecting 1-fps phase offset, `682x448 -> 320x224` Mednafen downscale, and missing VDP2 colour calculation in `satrecomp`).
 
+### VDP2 software colour calculation (`tools/patches/satrecomp-vdp2-color-calc.patch`)
+
+- Added `tools/patches/satrecomp-vdp2-color-calc.patch` (reverse-check verified on `third_party/eval/satrecomp`), decoding VDP2 `CCRSA..CCRSD` (`0x100..0x106`), `CCRNA/B/R/LB` (`0x108..0x10E`), `SPCTL` `SPCCN`/`SPCCCS` (`0xE0` bits 8..13), and `CCCTL` `CCMD`/`CCRTMD`/`EXCCEN`/`BOKEN` (`0xEC` bits 8..10, 15) in `video/regs.{h,cpp}`, tracking sprite CC ratio index + RGB flag and second-highest priority pixel in `video/renderer.{h,cpp}`, and performing integer ratio (`(top * (32 - r) + sec * r) >> 5`) and additive (`min(255, top + sec)`) blending in `ComposeLine`.
+- Linux `tools/check_coverage.py` suites pass with **zero** `video: composition (colour calculation)` warnings (down from `133,041` on `boot`, `468,499` on `options-probe`, `655,152` on `gameplay-probe`), `0` fallbacks, and exact interpreter/blocks/native-1..3 parity:
+  - `boot.txt` (900f, unchanged `hash_log_sha256=60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`): `work/astal/coverage-boot-swrf3jsk/report.json`.
+  - `options-probe.txt` (3,600f, `--expect-mode 8`, `hash_log_sha256=78d406f552c3664c214a65e2fdc4f185fbc8110c56160701a348a08087376a17`): `work/astal/coverage-options-probe-kjuszx6_/report.json`.
+  - `gameplay-probe.txt` (3,600f, `hash_log_sha256=0863fb587211cb87a0e9cf938b03409c772b8d8973c3ef0d827788ab623ca0ac`): `work/astal/coverage-gameplay-probe-gv5rt4lj/report.json`.
+- `tools/pngdiff.py` comparing pre- vs post-patch `gameplay-probe` frames confirms non-CC frames (`frame-001800.png`: `0/71,680` diff pixels) are bit-identical while active `R11.BIN` gameplay frames render blended pixels (`frame-002400.png`: `2,193` px, `frame-003000.png`: `5,621` px, `frame-003600.png`: `5,086` px).
+- Note: `hash_log` includes the rendered framebuffer hash, so the saved Wine `--wine-reference` reports from before this patch will need a Linux+Wine refresh at the next Windows checkpoint; GPU-backend (`video/gpu.cpp`) colour calculation and exact Mednafen frame-locked visual verification remain open.
+
+
 
 
 

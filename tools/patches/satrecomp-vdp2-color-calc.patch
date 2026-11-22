@@ -1,0 +1,311 @@
+diff --git a/video/regs.cpp b/video/regs.cpp
+index b4ae00e..57d5ff7 100644
+--- a/video/regs.cpp
++++ b/video/regs.cpp
+@@ -17,8 +17,9 @@ namespace {
+         LSTA0U = 0xA0 / 2, LSTA1U = 0xA4 / 2, LCTAU = 0xA8 / 2, BKTAU = 0xAC / 2, RPMD = 0xB0 / 2, KTCTL = 0xB4 / 2, KTAOF = 0xB6 / 2,
+         OVPNRA = 0xB8 / 2, RPTAU = 0xBC / 2, WPSX0 = 0xC0 / 2, WCTLA = 0xD0 / 2, WCTLB = 0xD2 / 2, WCTLC = 0xD4 / 2, WCTLD = 0xD6 / 2,
+         LWTA0U = 0xD8 / 2, SPCTL = 0xE0 / 2, SDCTL = 0xE2 / 2, CRAOFA = 0xE4 / 2, CRAOFB = 0xE6 / 2, LNCLEN = 0xE8 / 2, SFPRMD = 0xEA / 2,
+-        CCCTL = 0xEC / 2, PRISA = 0xF0 / 2, PRINA = 0xF8 / 2, PRINB = 0xFA / 2, PRIR = 0xFC / 2, CLOFEN = 0x110 / 2, CLOFSL = 0x112 / 2,
+-        COAR = 0x114 / 2,
++        CCCTL = 0xEC / 2, PRISA = 0xF0 / 2, PRINA = 0xF8 / 2, PRINB = 0xFA / 2, PRIR = 0xFC / 2,
++        CCRSA = 0x100 / 2, CCRNA = 0x108 / 2, CCRNB = 0x10A / 2, CCRNR = 0x10C / 2, CCRNLB = 0x10E / 2,
++        CLOFEN = 0x110 / 2, CLOFSL = 0x112 / 2, COAR = 0x114 / 2,
+     };
+ 
+     // A page of pattern names is 64x64 cells; how many bytes that is, and so which bits of a map register
+@@ -236,16 +237,24 @@ void Vdp2Regs::Decode(const uint16 *raw) {
+     spriteParams.spriteWindowEnabled = Bit(raw[WCTLC], 13);
+     Windows(commonRotParams.windowSet, raw[WCTLD] & 0xFF);
+ 
+-    // Sprites, colours, priorities
++    // Sprites, colours, priorities, colour calculation
+     spriteParams.type = static_cast<uint8>(Bits(raw[SPCTL], 0, 3));
+     spriteParams.useSpriteWindow = Bit(raw[SPCTL], 4);
+     spriteParams.mixedFormat = Bit(raw[SPCTL], 5);
++    spriteParams.colorCalcPriority = static_cast<uint8>(Bits(raw[SPCTL], 8, 10));
++    spriteParams.colorCalcCondition = static_cast<uint8>(Bits(raw[SPCTL], 12, 13));
+     spriteParams.colorCalcEnable = Bit(raw[CCCTL], 6);
++    colorCalcAdditive = Bit(raw[CCCTL], 8);
++    colorCalcRatioFromSecond = Bit(raw[CCCTL], 9);
++    colorCalcExtended = Bit(raw[CCCTL], 10);
++    colorCalcGradation = Bit(raw[CCCTL], 15);
+     spriteParams.colorDataOffset = Bits(raw[CRAOFB], 4, 6) << 8;
+     for (uint32 n = 0; n < 4; n++) {
+         bgParams[n + 1].cramOffset = Bits(raw[CRAOFA], n * 4, n * 4 + 2) << 8;
+         spriteParams.priorities[n * 2] = static_cast<uint8>(Bits(raw[PRISA + n], 0, 2));
+         spriteParams.priorities[n * 2 + 1] = static_cast<uint8>(Bits(raw[PRISA + n], 8, 10));
++        spriteParams.colorCalcRatios[n * 2] = static_cast<uint8>(Bits(raw[CCRSA + n], 0, 4));
++        spriteParams.colorCalcRatios[n * 2 + 1] = static_cast<uint8>(Bits(raw[CCRSA + n], 8, 12));
+     }
+     bgParams[0].cramOffset = Bits(raw[CRAOFB], 0, 2) << 8;
+     bgParams[1].priorityNumber = static_cast<uint8>(Bits(raw[PRINA], 0, 2));
+@@ -253,6 +262,13 @@ void Vdp2Regs::Decode(const uint16 *raw) {
+     bgParams[3].priorityNumber = static_cast<uint8>(Bits(raw[PRINB], 0, 2));
+     bgParams[4].priorityNumber = static_cast<uint8>(Bits(raw[PRINB], 8, 10));
+     bgParams[0].priorityNumber = static_cast<uint8>(Bits(raw[PRIR], 0, 2));
++    bgParams[1].colorCalcRatio = static_cast<uint8>(Bits(raw[CCRNA], 0, 4));
++    bgParams[2].colorCalcRatio = static_cast<uint8>(Bits(raw[CCRNA], 8, 12));
++    bgParams[3].colorCalcRatio = static_cast<uint8>(Bits(raw[CCRNB], 0, 4));
++    bgParams[4].colorCalcRatio = static_cast<uint8>(Bits(raw[CCRNB], 8, 12));
++    bgParams[0].colorCalcRatio = static_cast<uint8>(Bits(raw[CCRNR], 0, 4));
++    lineScreenParams.colorCalcRatio = static_cast<uint8>(Bits(raw[CCRNLB], 0, 4));
++    backScreenParams.colorCalcRatio = static_cast<uint8>(Bits(raw[CCRNLB], 8, 12));
+     static constexpr uint32 kLayerOfBit[7] = {2, 3, 4, 5, 1, 6, 0}; // NBG0..3, RBG0, back, sprites
+     for (uint32 n = 0; n < 7; n++) {
+         colorOffsetEnable[kLayerOfBit[n]] = Bit(raw[CLOFEN], n);
+diff --git a/video/regs.h b/video/regs.h
+index d571b30..0cec583 100644
+--- a/video/regs.h
++++ b/video/regs.h
+@@ -53,6 +53,7 @@ struct BGParams {
+     std::array<uint32, 4> vramDataOffset{};
+     bool vcellScrollEnable = false, lineScrollXEnable = false, lineScrollYEnable = false, lineZoomEnable = false;
+     uint8 lineScrollInterval = 0;
++    uint8 colorCalcRatio = 0;
+     uint32 lineScrollTableAddress = 0;
+     WindowSet<3> windowSet;
+     uint16 plsz = 0, bmsz = 0;
+@@ -88,8 +89,10 @@ struct WindowParams {
+ struct SpriteParams {
+     uint8 type = 0;
+     bool useSpriteWindow = false, mixedFormat = false, colorCalcEnable = false;
++    uint8 colorCalcCondition = 0, colorCalcPriority = 0;
+     uint32 colorDataOffset = 0;
+     std::array<uint8, 8> priorities{};
++    std::array<uint8, 8> colorCalcRatios{};
+     bool spriteWindowEnabled = false, spriteWindowInverted = false;
+     WindowSet<2> windowSet;
+ };
+@@ -97,6 +100,7 @@ struct SpriteParams {
+ struct LineBackScreenParams {
+     uint32 baseAddress = 0;
+     bool perLine = false, colorCalcEnable = false, shadowEnable = false;
++    uint8 colorCalcRatio = 0;
+ };
+ 
+ struct ColorOffset {
+@@ -130,6 +134,7 @@ struct Vdp2Regs {
+     std::array<WindowParams, 2> windowParams;
+     SpriteParams spriteParams;
+     LineBackScreenParams lineScreenParams, backScreenParams;
++    bool colorCalcAdditive = false, colorCalcRatioFromSecond = false, colorCalcExtended = false, colorCalcGradation = false;
+     std::array<bool, 7> colorOffsetEnable{}, colorOffsetSelect{}; // sprites, RBG0, NBG0..3, back
+     std::array<ColorOffset, 2> colorOffset;
+     struct {
+diff --git a/video/renderer.cpp b/video/renderer.cpp
+index c9a99da..0510950 100644
+--- a/video/renderer.cpp
++++ b/video/renderer.cpp
+@@ -254,13 +254,14 @@ namespace {
+     // framebuffer value: number of colour bits, priority field (lowest bit, number of bits), whether bit 15
+     // is the shadow/window bit
+     struct SpriteFormat {
+-        uint8 colorBits, priorityShift, priorityBits;
++        uint8 colorBits, priorityShift, priorityBits, ccShift, ccBits;
+         bool shadowBit;
+     };
+     constexpr SpriteFormat kSpriteFormats[16] = {
+-        {11, 14, 2, false}, {11, 13, 3, false}, {11, 14, 1, true}, {11, 13, 2, true}, {10, 13, 2, true}, {11, 12, 3, true},
+-        {10, 12, 3, true},  {9, 12, 3, true},   {7, 7, 1, false},  {6, 7, 1, false},  {6, 6, 2, false},  {6, 0, 0, false},
+-        {8, 7, 1, false},   {8, 7, 1, false},   {8, 6, 2, false},  {8, 0, 0, false},
++        {11, 14, 2, 11, 3, false}, {11, 13, 3, 11, 2, false}, {11, 14, 1, 11, 3, true},  {11, 13, 2, 11, 2, true},
++        {10, 13, 2, 10, 3, true},  {11, 12, 3, 11, 1, true},  {10, 12, 3, 10, 2, true},  {9, 12, 3, 9, 3, true},
++        {7, 7, 1, 0, 0, false},    {6, 7, 1, 6, 1, false},    {6, 6, 2, 0, 0, false},    {6, 0, 0, 6, 2, false},
++        {8, 7, 1, 0, 0, false},    {8, 7, 1, 6, 1, false},    {8, 6, 2, 0, 0, false},    {8, 0, 0, 6, 2, false},
+     };
+ } // namespace
+ 
+@@ -279,6 +280,8 @@ bool Renderer::SpriteLine(uint32 y) {
+     m_sprite.priority.resize(width);
+     m_sprite.special.resize(width);
+     m_sprite.shadowOrWindow.resize(width);
++    m_sprite.ccRatioIndex.resize(width);
++    m_sprite.isRgb.resize(width);
+ 
+     // The framebuffer is narrower than a high resolution picture (each pixel shows twice), or twice as wide
+     // as a normal one when it holds 8-bit pixels
+@@ -299,7 +302,7 @@ bool Renderer::SpriteLine(uint32 y) {
+         const uint32 xx = x << outputShift;
+         const uint32 offset = (x << readShift) + y * regs1.fbSizeH;
+         uint32 color = 0;
+-        uint8 priority = 0, special = transparent, sow = 0;
++        uint8 priority = 0, special = transparent, sow = 0, ccRatioIdx = 0, rgb = 0;
+         const uint16 word = static_cast<uint16>((fb[(offset * 2) & 0x3FFFE] << 8) | fb[((offset * 2) & 0x3FFFE) + 1]);
+         if (window[xx]) {
+             // (outside the sprite window: nothing)
+@@ -309,6 +312,7 @@ bool Renderer::SpriteLine(uint32 y) {
+             color = ConvertRGB555to888(Color555{word}).u32;
+             priority = params.priorities[0];
+             special = normal;
++            rgb = 1;
+         } else if (params.mixedFormat && (word & 0x8000)) {
+             // (an RGB value that stands for no pixel)
+         } else {
+@@ -321,6 +325,7 @@ bool Renderer::SpriteLine(uint32 y) {
+             }
+             const uint32 colorData = raw & ((1u << format.colorBits) - 1);
+             const uint32 priorityIndex = (raw >> format.priorityShift) & ((1u << format.priorityBits) - 1);
++            ccRatioIdx = format.ccBits ? static_cast<uint8>((raw >> format.ccShift) & ((1u << format.ccBits) - 1)) : 0;
+             sow = format.shadowBit && (raw & 0x8000);
+             // No pixel if everything but bit 15 is zero; a shadow if the colour is all ones but the lowest bit
+             special = (raw & 0x7FFF) == 0                                ? transparent
+@@ -344,6 +349,8 @@ bool Renderer::SpriteLine(uint32 y) {
+             m_sprite.priority[xx + i] = priority;
+             m_sprite.special[xx + i] = special;
+             m_sprite.shadowOrWindow[xx + i] = sow;
++            m_sprite.ccRatioIndex[xx + i] = ccRatioIdx;
++            m_sprite.isRgb[xx + i] = rgb;
+         }
+     }
+ 
+@@ -382,17 +389,18 @@ void Renderer::ComposeLine(uint32 y) {
+     uint32 *out = &m_framebuffer[y * width];
+     m_lines++;
+ 
+-    bool supported = !regs2.spriteParams.colorCalcEnable && !regs2.backScreenParams.colorCalcEnable;
+-    for (uint32 i = 0; i < 5; i++) {
+-        supported = supported && !regs2.bgParams[i].colorCalcEnable;
+-    }
++    const bool hasAnyCC = regs2.spriteParams.colorCalcEnable || regs2.backScreenParams.colorCalcEnable ||
++                          regs2.bgParams[0].colorCalcEnable || regs2.bgParams[1].colorCalcEnable ||
++                          regs2.bgParams[2].colorCalcEnable || regs2.bgParams[3].colorCalcEnable ||
++                          regs2.bgParams[4].colorCalcEnable;
++    const bool supported = !hasAnyCC || (!regs2.colorCalcExtended && !regs2.colorCalcGradation);
+     if (!supported) {
+         if (m_check) {
+             std::copy_n(&m_ref->Picture()[y * width], width, out);
+             m_linesLeftToReference++;
+             return;
+         }
+-        m_approximateLines[6]++; // (drawn without the effect)
++        m_approximateLines[6]++; // (drawn without extended/gradation colour calculation)
+     }
+ 
+     const Color888 back{.u32 = m_backColor};
+@@ -444,12 +452,47 @@ void Renderer::ComposeLine(uint32 y) {
+     const LayerLine *layers = m_layer;
+     const bool spriteWindow = regs2.spriteParams.useSpriteWindow;
+     const auto normal = static_cast<uint8>(SpriteSpecial::Normal);
++    auto layerColor = [&](uint32 layer, uint32 x) {
++        return layer == kBack ? back : layer == kSprites ? Color888{.u32 = m_sprite.color[x]} : Color888{.u32 = layers[layer].color[x]};
++    };
++    auto applyShadowAndOffset = [&](uint32 layer, Color888 color, uint32 x) {
++        const bool normalShadow = m_sprite.special[x] == static_cast<uint8>(SpriteSpecial::Shadow);
++        const bool msbShadow = !spriteWindow && m_sprite.shadowOrWindow[x];
++        if (normalShadow || msbShadow) {
++            const bool takesShadow = layer == kSprites ? static_cast<bool>(m_sprite.shadowOrWindow[x])
++                                     : layer == kBack  ? regs2.backScreenParams.shadowEnable
++                                                       : regs2.bgParams[layer - kRBG0].shadowEnable;
++            if (takesShadow) {
++                color.u32 = (color.u32 >> 1) & 0x7F7F7F7F;
++            }
++        }
++        if (regs2.colorOffsetEnable[layer]) {
++            const auto &offset = regs2.colorOffset[regs2.colorOffsetSelect[layer]];
++            if (offset.nonZero) {
++                auto shift = [](uint32 channel, uint32 by) {
++                    return static_cast<uint32>(std::clamp<sint32>(static_cast<sint32>(channel) + bit::sign_extend<9>(by), 0, 255));
++                };
++                color.u32 = shift(color.r, offset.r) | (shift(color.g, offset.g) << 8) | (shift(color.b, offset.b) << 16);
++            }
++        }
++        return color;
++    };
++    auto layerRatio = [&](uint32 layer, uint32 x) -> uint32 {
++        if (layer == kSprites) {
++            return regs2.spriteParams.colorCalcRatios[m_sprite.ccRatioIndex[x] & 7];
++        }
++        if (layer == kBack) {
++            return regs2.backScreenParams.colorCalcRatio;
++        }
++        return regs2.bgParams[layer - kRBG0].colorCalcRatio;
++    };
++
+     for (uint32 x = 0; x < width; x++) {
+-        uint32 top = kBack;
+-        uint32 topPriority = 0;
+-        if (state2.layerEnabled[kSprites] && m_sprite.special[x] == normal) {
++        uint32 top = kBack, second = kBack;
++        uint32 topPriority = 0, secondPriority = 0;
++        if (state2.layerEnabled[kSprites] && m_sprite.special[x] == normal && m_sprite.priority[x] > 0) {
+             // (a shadow pixel is not shown itself: it darkens what is below)
+-            top = m_sprite.priority[x] ? static_cast<uint32>(kSprites) : top;
++            top = kSprites;
+             topPriority = m_sprite.priority[x];
+         }
+         for (uint32 layer = kRBG0; layer <= 5u; layer++) {
+@@ -458,30 +501,41 @@ void Renderer::ComposeLine(uint32 y) {
+             }
+             const uint8 priority = layers[layer].priority[x];
+             if (priority > topPriority) { // (earlier layers win ties)
++                second = top;
++                secondPriority = topPriority;
+                 top = layer;
+                 topPriority = priority;
++            } else if (priority > secondPriority) {
++                second = layer;
++                secondPriority = priority;
+             }
+         }
+-        Color888 color = top == kBack ? back : top == kSprites ? Color888{.u32 = m_sprite.color[x]} : Color888{.u32 = layers[top].color[x]};
+-
+-        // Sprite shadow: a shadow pixel of the sprite layer halves the brightness of the layer shown, if
+-        // that layer takes shadows
+-        const bool normalShadow = m_sprite.special[x] == static_cast<uint8>(SpriteSpecial::Shadow);
+-        const bool msbShadow = !spriteWindow && m_sprite.shadowOrWindow[x];
+-        if (normalShadow || msbShadow) {
+-            const bool takesShadow = top == kSprites  ? static_cast<bool>(m_sprite.shadowOrWindow[x])
+-                                     : top == kBack ? regs2.backScreenParams.shadowEnable
+-                                                            : regs2.bgParams[top - kRBG0].shadowEnable;
+-            if (takesShadow) {
+-                color.u32 = (color.u32 >> 1) & 0x7F7F7F7F;
++        Color888 color = applyShadowAndOffset(top, layerColor(top, x), x);
++        bool doCC = false;
++        if (top == kSprites && regs2.spriteParams.colorCalcEnable) {
++            switch (regs2.spriteParams.colorCalcCondition & 3) {
++            case 0: doCC = topPriority <= regs2.spriteParams.colorCalcPriority; break;
++            case 1: doCC = topPriority == regs2.spriteParams.colorCalcPriority; break;
++            case 2: doCC = topPriority >= regs2.spriteParams.colorCalcPriority; break;
++            case 3: doCC = m_sprite.isRgb[x] != 0; break;
+             }
+-        }
+-        // Colour offset: an amount added to (or taken from) each channel of the layer shown, for fades
+-        if (regs2.colorOffsetEnable[top]) {
+-            const auto &offset = regs2.colorOffset[regs2.colorOffsetSelect[top]];
+-            if (offset.nonZero) {
+-                auto shift = [](uint32 channel, uint32 by) { return static_cast<uint32>(std::clamp<sint32>(static_cast<sint32>(channel) + bit::sign_extend<9>(by), 0, 255)); };
+-                color.u32 = shift(color.r, offset.r) | (shift(color.g, offset.g) << 8) | (shift(color.b, offset.b) << 16);
++        } else if (top >= kRBG0 && top < kBack) {
++            doCC = regs2.bgParams[top - kRBG0].colorCalcEnable;
++        }
++        if (doCC) {
++            const Color888 secColor = applyShadowAndOffset(second, layerColor(second, x), x);
++            if (regs2.colorCalcAdditive) {
++                const uint32 r = std::min<uint32>(255u, static_cast<uint32>(color.r) + secColor.r);
++                const uint32 g = std::min<uint32>(255u, static_cast<uint32>(color.g) + secColor.g);
++                const uint32 b = std::min<uint32>(255u, static_cast<uint32>(color.b) + secColor.b);
++                color.u32 = 0xFF000000u | r | (g << 8) | (b << 16);
++            } else {
++                const uint32 ratio = layerRatio(regs2.colorCalcRatioFromSecond ? second : top, x);
++                const uint32 topWeight = 32u - ratio;
++                const uint32 r = (static_cast<uint32>(color.r) * topWeight + static_cast<uint32>(secColor.r) * ratio) >> 5;
++                const uint32 g = (static_cast<uint32>(color.g) * topWeight + static_cast<uint32>(secColor.g) * ratio) >> 5;
++                const uint32 b = (static_cast<uint32>(color.b) * topWeight + static_cast<uint32>(secColor.b) * ratio) >> 5;
++                color.u32 = 0xFF000000u | r | (g << 8) | (b << 16);
+             }
+         }
+         out[x] = color.u32;
+diff --git a/video/renderer.h b/video/renderer.h
+index 8d5af83..4203277 100644
+--- a/video/renderer.h
++++ b/video/renderer.h
+@@ -329,6 +329,8 @@ private:
+         std::vector<uint8> priority;       // 0: no pixel
+         std::vector<uint8> special;        // SpriteSpecial
+         std::vector<uint8> shadowOrWindow; // the sprite data's shadow / window bit
++        std::vector<uint8> ccRatioIndex;   // sprite colour-calculation ratio index (0..7)
++        std::vector<uint8> isRgb;          // 1 when sprite pixel is direct RGB555
+     } m_sprite;
+     uint64_t m_spritePixelsDifferent = 0, m_spriteLinesLeftToReference = 0;
+     unsigned m_debugLeft = 12;
