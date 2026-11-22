@@ -851,6 +851,16 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - Rebuilt Linux (`build/astal-dev/astal`) and MinGW-w64 Windows (`build/astal-windows/astal.exe`); software determinism on `boot.txt` (`900`f, `work/astal/coverage-boot-pxb0n_b2/report.json`) retains exact `hash_log_sha256` (`60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, `0` fallbacks).
 - Headless `--video gpu` probe (`SDL_VIDEODRIVER=dummy`) reports `No GPU renderer (No supported SDL_GPU backend found!): drawing in software` and exits cleanly; live GPU-window visual check is logged in `docs/HUMAN_CHECKS.md`.
 
+### Owner Verification Report (2026-11-22) — Cold-Boot Logo & GPU VDP1 `MSB ON` Shadow Fix
+
+- **Owner playtest (`build/astal-dev/astal`, Ubuntu 26.04, RTX 3090)**: Title screen, Stage 1 (`R11.BIN`) loading/initial ~2 min playability, controls (move/jump/attack/grab/throw), SFX, BGM, pause/resume, and `--video software` all passed.
+- **Cold-boot Sega logo investigation**: Disassembly of `A0SYS.BIN` (`0x060b0000..0x060b006e`) confirms `kMode00Boot` (`0x060b0060`) unconditionally sets `kModeWord = 2` (`APT.BIN` opening artwork via `mov #2, r9; mov.w r9, @(0x060dbb82)`). On real Saturn hardware (matching Mednafen `work/astal/m3-ref-mednafen-boot/`), only the Saturn BIOS Sega logo plays before `APT.BIN`; `mode 09` (`R91.BIN`) is the attract-cycle/soft-reset logo and `mode 01` (`LOG.BIN`) is the unused VHS logo. No in-game Sega logo is skipped unintentionally at cold boot.
+- **GPU Stage 1 shadow discrepancy root cause & fix**:
+  - State dump of `gameplay-probe.txt` frame `2399` (`vram1` command table + `fb0`) confirmed Stage 1 draws Astal's ground shadow using two distorted sprites (`@003a0`, `@003c0`, `type=2`, `pmod=0x8090` = **`MSB ON`** bit 15, `colr=0x0840`, `src=0x0e2c0`/`0x0d8c0`), writing `0x8000` into `fb0` (`846` pixels) over empty background (`0x0000`) so VDP2 compositing halves the ground brightness.
+  - `video/shaders/quad.frag` + `video/gpu.cpp` previously ignored `mode & 0x8000` (`MSB ON`), `mode & 3 == 1` (`shadow`), and `mode & 3 == 3` (`half-transparent`).
+  - Added `m_spritesCopy` (`video/gpu.h`, `video/gpu.cpp`), batched RMW copy-pass snapshots before `MSB ON` / `shadow` / `half-transparent` quads, implemented `MSB ON` (`dst | 0x8000u`), `shadow`, and `half-transparent` in `video/shaders/quad.frag`, removed `m_gpuNotDone++` from `video/vdp1.cpp`, regenerated `video/shaders.inc`, and updated `tools/patches/satrecomp-vdp2-color-calc.patch` (reverse-check verified).
+  - Rebuilt Linux (`build/astal-dev/astal`) and Windows (`build/astal-windows/astal.exe`); `gameplay-probe.txt` (`3,600`f, `work/astal/coverage-gameplay-probe-vm74ajbp/report.json`) retains exact `hash_log_sha256` (`0863fb587211cb87a0e9cf938b03409c772b8d8973c3ef0d827788ab623ca0ac`, `0` fallbacks). Re-verification of `--video gpu` Stage 1 shadow logged in `docs/HUMAN_CHECKS.md`.
+
 
 
 

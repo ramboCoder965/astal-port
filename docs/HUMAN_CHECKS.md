@@ -60,6 +60,7 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   - `work/astal/coverage-options-probe-z8jhe6u1/native-1/`: `frame-001500.png` (Options menu), `frame-001800.png` (Controls), `frame-002100.png` (Sound Test), `frame-003000.png` (Title Menu with Stage Select unlocked), `frame-003300.png` / `frame-003600.png` (Stage Select screen).
   - `work/astal/coverage-gameplay-2p-bird-f2lyhoas/native-1/`: `frame-002400.png` through `frame-004800.png` (P1 + P2 bird-mode gameplay).
   - `work/astal/coverage-r*-*/native-1/`: post-load boss and action-stage captures (`scenes-play/r12`..`r64`).
-- **GPU-mode VDP2 colour calculation (`--video gpu`)**:
+- **GPU-mode VDP2 colour calculation & VDP1 `MSB ON` shadow (`--video gpu`)**:
   - `SDL_VIDEODRIVER=dummy` has no SDL_GPU device, so GPU shader rendering could not be exercised headlessly.
-  - When testing on a desktop GPU (Linux Vulkan or Windows D3D12/Vulkan), run `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --video gpu` into Stage 1 (`R11.BIN`) and confirm translucent water/mist/glow effects match software mode (`--video software`).
+  - **2026-11-22 update**: Fixed GPU VDP1 `MSB ON` (`pmod=0x8090`, Astal's Stage 1 ground shadow), `shadow`, and `half-transparent` modes in `quad.frag` + `gpu.cpp`.
+  - When testing on a desktop GPU (Linux Vulkan or Windows D3D12/Vulkan), run `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --video gpu` into Stage 1 (`R11.BIN`) and confirm Astal's ground shadow matches `--video software` (dark, crisp half-brightness shadow) alongside translucent water/mist/glow effects.
