@@ -45,7 +45,7 @@ New Linux-verified coverage runs exercise `LOG.BIN` (mode 01), `BPT.BIN` (mode 0
 
 - `work/astal/coverage-attract-cycle-kjekciwu/native-1/`: inspect `frame-001200.png` (normal title), `frame-001800.png` (mode 09 logo), `frame-003000.png` (`BPT.BIN` anime intro), and `frame-006600.png` (mode 07 auto demo).
 - `work/astal/coverage-mode03-bpt-zzgvt9_f/native-1/` (`BPT.BIN`) and `work/astal/coverage-mode05-cpt-_qzwivh7/native-1/` (`CPT.BIN`): inspect the sampled frames to confirm whether Cinepak/overlay playback is visually recognizable and note any colour/layer/sync defects.
-- `work/astal/coverage-gameplay-extended-z1ny1o4e/native-1/`: inspect `frame-002400.png` through `frame-005400.png` to confirm whether extended R11 movement/actions and pause behave visually as expected.
+- `work/astal/coverage-gameplay-extended-z1ny1o4e/native-1/`: pre-VDP2-CC baseline (opaque white god rays). **Updated post-VDP2-CC captures**: inspect `work/astal/coverage-gameplay-extended-qhampko9/native-1/frame-003000.png` and `frame-004800.png` to confirm the diagonal god rays now blend softly and translucently over the Stage 1 background.
 
 ## Later checks
 

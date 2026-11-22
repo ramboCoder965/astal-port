@@ -869,6 +869,12 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - Opens a `SetHud()` two-tab overlay (`Effects Showcase` with 15 real effect-focused scenes including `R11` shadows, `R22` water, `R12` mist/glow, `R41` CC, bosses `R14`/`R23`/`R43`/`R53`/`R64`, `APT`/`BPT`, and `R91`/`LOG` logos; `Stage Select (25)` with all 25 verified `R*.BIN` scenes), navigated with D-pad/A/B/C/Start while `LiftPadRead` (`0x060b804c`, `0x1C63039393F223D9ull`) suppresses underlying `R94.BIN` input only while the overlay is open.
 - Verified Linux (`build/astal-dev/astal`) and Windows (`build/astal-windows/astal.exe`) builds, unchanged `boot.txt` all-off determinism (`60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, `0` lifted, `work/astal/coverage-boot-30hevm3s/report.json`), and end-to-end headless navigation (`VISUAL TEST` -> `Water & Transparency [R22]` -> `mode=6, round=2, stage=2, R22.BIN` loaded at `0x06002000`).
 
+### Stage 1 (`R11.BIN`) Diagonal God Rays Investigation & Fresh Post-CC Captures
+
+- **Root cause**: The opaque white diagonal shapes in `work/astal/coverage-gameplay-extended-z1ny1o4e/native-1/frame-003000.png` and `frame-004800.png` were captured on 2026-11-21 **before** VDP2 colour calculation (`tools/patches/satrecomp-vdp2-color-calc.patch`). Stage 1 (`R11.BIN`) draws the god rays as two-tier VDP1 polygons (`type=4`, `pmod=0x00e0`, `colr=0x4eff` outer ray and `colr=0x56ff` inner core ray) blended via VDP2 sprite colour calculation; without VDP2 CC they rendered as opaque white `(248, 248, 248)`.
+- **Verified in current build**: On frame `3000` (`f2999` state `fb0`), outer-ray pixels (`0x4eff`, `12,342` px) now average RGB `(145.6, 149.1, 183.2)` and inner-core pixels (`0x56ff`, `1,094` px) average RGB `(176.9, 205.3, 221.4)`.
+- **Fresh `gameplay-extended.txt` parity suite** (`5,400`f, `work/astal/coverage-gameplay-extended-qhampko9/report.json`): passes all 5 runs (`660,889,059` compiled blocks, `0` fallbacks, `0` lifted, `runtime_warnings: []`, `end_mode=5`, `hash_log_sha256=38efa22c6cba4f468e8ccbe17959569439be7e2536e98e1d4de11e66419da300`). `tools/pngdiff.py` vs pre-CC `z1ny1o4e`: `frame-003000.png` differs on `12,965/71,680` px (`max_delta=140`, `bbox=[55, 0, 319, 132]`); `frame-004800.png` differs on `7,594/71,680` px (`max_delta=122`, `bbox=[4, 0, 319, 122]`). Updated PNGs logged in `docs/HUMAN_CHECKS.md`.
+
 
 
 
