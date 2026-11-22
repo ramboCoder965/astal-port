@@ -1,0 +1,21 @@
+diff --git a/runtime/hle_bios.cpp b/runtime/hle_bios.cpp
+index 4d103f8..eb521a7 100644
+--- a/runtime/hle_bios.cpp
++++ b/runtime/hle_bios.cpp
+@@ -237,10 +237,13 @@ namespace {
+     // Sets the SCU interrupt mask; `changed` are the mask bits just written (the BIOS acknowledges pending
+     // interrupts with them, and the A-bus interrupt if it is being let through)
+     void SetScuMask(SH2 &c, uint32_t mask, uint32_t changed) {
+-        W32(c, kScuMask, mask);
+-        W32(c, kScu + 0xA0, mask);
+         const uint32_t status = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int16_t>(changed)));
+-        W32(c, kScu + 0xA4, status);
++        // The SCU routes interrupts to the master. A slave BIOS call must not replace its mask.
++        if (c.IsMaster()) {
++            W32(c, kScuMask, mask);
++            W32(c, kScu + 0xA0, mask);
++            W32(c, kScu + 0xA4, status);
++        }
+         if (static_cast<int32_t>(status) >= 0) {
+             W32(c, kScu + 0xA8, 1);
+         }

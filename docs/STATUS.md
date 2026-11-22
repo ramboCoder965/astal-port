@@ -1,7 +1,7 @@
 # Milestone status
 
 - 0 — done: hash table, complete file sizes, three-pressing comparisons, canonical 3S choice and article review recorded; survey tests pass and Git metadata writes now work. BIOS first-read behavior remains a milestone 1 tracing follow-up.
-- 1 — in progress: GitHub clones now work; evaluating pinned toolkit checkouts and native tests. MinGW-w64 and Wine remain absent; no game boot or Windows link has passed.
+- 1 — blocked: satrecomp selected and slave BIOS mask bug corrected; interpreter-only Linux and Windows builds link, two Linux 900-frame boots match, and Wine matches all 900 hashes / 15 PNGs. Await owner confirmation that saved frames show the Sega logo; visual acceptance is not assumed.
 - 2 — blocked: requires milestone 1 boot and toolkit selection.
 - 3 — blocked: requires milestone 2 coverage and reference captures.
 - 4 — blocked: requires milestone 3 correctness.

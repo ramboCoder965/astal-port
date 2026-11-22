@@ -363,3 +363,77 @@ The owner initialized the host repository at the original path. `git status --sh
 ## 2026-11-21 — Continuation: environment access restored
 
 Git staging succeeds at the original path and toolkit cloning now works. This supersedes the prior session restrictions above. Reran all four synthetic disc-survey tests successfully; staged paths contain only project text and tools, with media/extracted/generated paths excluded. Milestone 0 acceptance evidence is complete. Milestone 1 evaluation proceeds from pinned local checkouts; no boot capability is inferred from README claims.
+
+## 2026-11-21 — Milestone 1 evaluation and interpreter bring-up
+
+All evaluation sources are ignored under `third_party/eval/`. Pinned revisions:
+
+| Project | Commit | Licence |
+|---|---|---|
+| satrecomp | `b258214c29e12186ba85e4a8984a0407ea9d9479` | GPL-3.0-only |
+| saturnkit | `3e03fb9f838b229d959f9f15f31b49fafbce4c04` | MIT plus component notices |
+| saturn-recomp | `2c162134c6fb5eb1c66596d9c30226089aed33c5` | MIT plus components; optional GPL VDP1 |
+| SDL | `f00dc919ca35b9756316e86c4777392de442f9b2` (3.4.20) | zlib |
+| zlib (Windows build) | `51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf` (1.3.1) | zlib |
+
+Read the toolkit READMEs and notices; satrecomp's CONTRIBUTING, all seven technical docs, example and build.mk. Inspected the actual runtime, renderer and build paths rather than assuming README coverage. The table below scores source availability, not Astal correctness: **yes** means an implementation exists; **partial** has known omissions; all unvisited Astal scenes remain unverified.
+
+| Required feature | satrecomp | saturnkit | saturn-recomp |
+|---|---|---|---|
+| Two SH-2s | Yes, interpreter fallback and block recording | Yes, coroutine slave; unknown entries stop | Yes, coroutine slave; unknown entries stop |
+| VDP1 scaled/distorted sprites | Yes; software and GPU | Yes, software | Yes, software, optional GPL rasterizer |
+| VDP2 scrolling/line scroll | Yes | Yes | Partial: no line scroll |
+| Layer colour calculation | Missing | Yes, normal top-two blend | Yes, with special colour calculation |
+| Windows | Partial sprite-window GPU support | Rectangles; missing sprite window | Rectangles; special modes incomplete |
+| Rotation planes | RBG0; missing RBG1 | RBG0/coefficient tables; missing RBG1 | Neither rotation plane implemented |
+| SCSP / 68000 | Own chip/DSP/interpreter | Chip/DSP + Musashi | Chip/DSP + Musashi |
+| CD-DA | Yes, music path; direct drive path needs game validation | Yes, CD-block audio | Yes |
+| Cinepak through game code | Disc-sector path and interpreter exist; Astal playback unverified | Depends on discovery/translated overlays | Depends on discovery/translated overlays |
+| Backup RAM | Console-format image, HLE services | Console-format image, HLE services | Console-format image, HLE services |
+| Windows / Linux | Native Linux and Windows cross-builds link; Wine boot matches Linux | Linux instruction build passed; Windows not checked | Linux instruction/runtime builds ran; Windows not checked |
+| GPU rendering | SDL GPU VDP1/RBG0; normal screens CPU | Software with OpenGL presentation | Software with SDL presentation |
+| Widescreen hooks | Yes; game-specific culling/HUD work still needed | Game keys/interpolation hooks; no ready wide renderer | Game hooks; no ready wide renderer |
+| Input movies / determinism | Movies and per-frame state hashes | Script/recorded input; no equivalent full-state check harness identified | Script/recorded input, agent/reference tools; no equivalent full-state check harness identified |
+
+Choice: **satrecomp**, with the local BIOS fix below. It provides the interpreter-first path, fallback counting, hash harness and SDL GPU interface required by this plan. It is not a complete Saturn model. saturnkit is the documented fallback if this approach fails, and has broader VDP2 colour calculation; saturn-recomp currently lacks the rotation and line-scroll paths Astal may need. Neither alternative was falsely counted as having booted Astal. The chosen toolkit sets the project licence to GPL-3.0-only; LICENSE and THIRD_PARTY_NOTICES.md now record this.
+
+### Toolkit checks
+
+- satrecomp `make check` initially failed compiling four SDL GPU feature-property names against system SDL 3.2.28. Built SDL 3.4.20 under `work/deps/SDL` and explicitly refreshed the cached SDL3_DIR. Full unmodified toolkit `make check` then passed: audit, shared-copy verification, example interpreter program, launcher with dummy video/audio screenshot smoke, and sync-toolkit integrity tests (`work/satrecomp-check-sdl34.log`). Its launcher smoke ran only against dummy drivers, with no visible window or audio. The subsequent BIOS correction changes this baseline and is separately checked by Astal boot replay below.
+- saturnkit's own generated `--optest` compiled on Linux: 775 functions, **9,300 vectors, zero failures** (`work/saturnkit-selftest.log`). There is no top-level pytest/CTest suite in this checkout. Full generated runtime executable also linked.
+- saturn-recomp's wrapper `tools/check.sh` could not start because uv and clang++ are absent. Ran its Python tests directly with PYTHONPATH=src: **379 passed, 2 failed**, both localhost-upload tests. Reran the entire playtest test file outside the network sandbox: **24 passed**, identifying those failures as sandbox-sensitive rather than a toolkit pass in the original environment.
+- saturn-recomp's own instruction test, built headless with SATURN_NO_NET=ON: **775 functions, 9,300 vectors, zero failures**. Runtime tests with the same options: **220/226 pass**, six achievement-state cases fail (`work/saturn-recomp-runtime-tests.log`). Do not report this toolkit's complete suite as green. Default networking configurations started fetching optional dependencies; stopped those configurations and used the documented no-network mode for the runtime evaluation. Optional GPL rasterizer suite not run.
+
+### Astal boot failure and fix
+
+The unmodified satrecomp interpreter reached both CPUs and issued real CD reads, but 600- and 1,800-frame runs were entirely black. At both endpoints the master waited at **060e5864**, polling **060f5afc**; the slave waited at **060b7b7a**. Extending the run did not fix the approach, so investigated the cause rather than extending it again.
+
+Temporary logging of BIOS mask writes showed the slave's call returning to **060b7b08**, with r4=0000000f, replacing the master's mask with 0000000f and disabling its VBlank interrupts. Disassembly confirms the slave startup calls the BIOS pointer at 06000340 with that value. The master had already installed VBlank handlers at 060b6bec / 060b6c5c, whose library paths clear the synchronization flags. Temporary instrumentation was removed.
+
+`tools/patches/satrecomp-slave-scu-mask.patch` keeps BIOS mask/save-memory/status writes on the master, while retaining A-bus acknowledgement. This fixes both set/change services through their existing shared helper, without modifying Astal code or data. Independent behavior evidence: [Yabause's BIOS model](https://raw.githubusercontent.com/Yabause/yabause/master/yabause/src/bios.c) suppresses master mask writes on slave calls; [Nova's author's release notes](https://www.patreon.com/nova_emu/posts/nova-v0-7-0-118648844) specifically report a slave SYS_SETSCUIM fix for Astal. No implementation was copied from either. An actual BIOS/reference-machine comparison remains required for complete correctness, especially undocumented slave-call side effects.
+
+After the correction Astal advances to mode word **0002** at 060dbb82 by frame 900 and produces native **320x224** images. The article describes this as the opening mode; exact logo appearance still needs the owner. Note the mode is accessed as a **word** by this pressing, not the byte asserted in PLAN.md. The debug address is also initialized with a word store; its semantics remain unverified. The toolkit HLE loads A0SYS.BIN at 060b0000 by choosing the first root file; this confirms this runtime's first-read path, not an independent hardware BIOS trace.
+
+`python3 tools/check_boot.py --disc 'versions/Astal (USA) (3S)/Astal (USA) (3S).cue'` runs with headless, mute, software video, fresh saves and settings. Two independent **900-frame** runs matched every state hash and all **15** PNGs. Frames 540,600,660,720,780,840,900 are nonblack; all samples are 320x224. Both runs report **zero translated blocks**; no lifted routines are registered. Report: `work/astal/boot-check-yrqt5gvr/report.json`; SHA-256 of each complete hash log: `60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`. This is a boot-repeatability check, not milestone 2 coverage or reference accuracy.
+
+### Reproducing the bring-up
+
+`sh tools/setup_evaluation.sh` fetches exact source revisions, applies the local patch (or checks it is already applied), and builds local native SDL. Then `CMAKE_PREFIX_PATH="$PWD/work/deps/SDL" make` builds the interpreter-only executable. Python Pillow is needed for `tools/check_boot.py`. Existing build directories configured against another SDL must have SDL3_DIR refreshed explicitly. The Makefile uses the pinned evaluation checkout directly rather than a toolkit synced copy; no toolkit sources or generated game code are vendored. `tools/build_windows.sh` builds static SDL and zlib plus the port using `cmake/mingw64.cmake`; ASTAL_MINGW_ROOT optionally selects a workspace-local MinGW installation.
+
+Owner preference: all emulator, Wine and native tests must remain headless and muted. Audio checks may write files only; no playback. This is now also recorded in AGENTS.md.
+
+### Owner scope correction
+
+The owner now requests **Astal (USA) (3S) only**. No compatibility, CI, movie coverage or release support is required for 1S, 2S or the unlabelled MDF. Their survey evidence remains historical. Milestone 8 must validate the 3S track pair, not merely product MK-81019 / V1.003: track 1 SHA-256 `7a5292f0f1752adde56e469828476caa5d0f20201c0bc93449113e2e04acbea0`, track 2 SHA-256 `f183038bcb718d53055a2345ab6b169ce963d8fc3f3f39c8904c6cd8afa84e81`. All boot checks in this continuation already use 3S. Current toolkit bring-up checks only header product/version, so strict rejection of other pressings is a pending milestone 8 requirement, not a claimed implemented feature.
+
+### Windows cross-build and Wine result
+
+System installation via `sudo -n apt-get install --no-install-recommends g++-mingw-w64-x86-64-posix wine64` required interactive authentication, so no system packages were installed. Downloaded Ubuntu packages with apt-get and extracted them using dpkg-deb under `work/deps/mingw` and `work/deps/wine`. MinGW GCC 13-posix and Wine 10.0 are now usable locally. The zlib shared-library resource build initially selected the host preprocessor; a local cross-gcc alias fixed that experiment. The committed build script builds only zlibstatic, avoiding that unnecessary DLL/resource target.
+
+`ASTAL_MINGW_ROOT="$PWD/work/deps/mingw/usr" sh tools/build_windows.sh` passes, including static Windows SDL 3.4.20, static zlib 1.3.1 and `build/astal-windows/astal.exe`. GCC runtime DLLs are copied beside the executable. The executable imports standard Windows system DLLs plus libgcc_s_seh-1.dll, libstdc++-6.dll and libwinpthread-1.dll. This is a development cross-build, not a release package.
+
+The locally unpacked Wine needed a `usr/share/wine/wine -> .` relative symlink for its relocated NLS search. A loader trace then identified its missing external zlib1.dll dependency in user32. Copied the package's architecture-appropriate DLLs into the isolated prefix's system32/syswow64 directories (and Wine's local DLL directories). Prefixes 1 and 2 are failed setup experiments; prefix 3 is the working one. Wine requires a runtime socket under /run/user/1000, so its runs used the approved sandbox escalation. All runs unset DISPLAY and WAYLAND_DISPLAY, set dummy SDL video/audio, and use --headless --mute. Nothing was displayed or played.
+
+The successful invocation uses the local `work/deps/wine/usr/lib/x86_64-linux-gnu/wine/wine`, WINEPREFIX=`$PWD/work/astal/wine-prefix-3`, WINEDLLPATH=`$PWD/work/deps/wine/usr/lib/x86_64-linux-gnu/wine`, WINEDEBUG=-all and WINEDLLOVERRIDES='winemenubuilder.exe=d;winedbg.exe=d'. Windows paths use `Z:/home/buheshma/Development/Astal/...`. Output is `work/astal/wine-smoke/`. Exit status **0**, **900 frames**, **zero compiled blocks**, **zero lifted routines**, and **115,606,210 interpreted block runs**. After normalizing CRLF, **all 900 state hashes match Linux**, and decoding the **15 PNGs** yields identical pixels at 320x224. Comparison report: `work/astal/wine-smoke/report.json`.
+
+Both Linux and Windows link checks and silent boot repeatability checks pass. Because the agent does not identify pictures by looking at them, the Sega-logo-specific visual acceptance is explicitly pending in docs/HUMAN_CHECKS.md. No milestone 2 translation work has begun.
