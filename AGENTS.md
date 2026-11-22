@@ -22,6 +22,7 @@ The sole supported release is **Astal (USA) (3S)**, per the owner. Other disc su
 ## How to work
 
 - All emulator, Wine and native test runs must be headless and muted so they do not interrupt the owner. Audio checks may write dumps only.
+- Generated images must be lossless PNG. If a capture produces BMP, convert it losslessly to PNG and delete the generated BMP. Never alter original disc media or dependency resources to enforce this output rule.
 - You cannot see the screen. Check your work with headless runs, per-frame hashes, PNG frame dumps compared by script, and audio dumps. When a result needs human eyes or hands, stop and add an entry to `docs/HUMAN_CHECKS.md` (what to run, what to look for), then continue with work that does not depend on it.
 - Keep a running log in `docs/NOTES.md`: what you learned about the game (memory map, file formats, addresses per disc version), dead ends, and open questions.
 - Keep `docs/STATUS.md` current: one line per milestone with done / in progress / blocked and the reason.
