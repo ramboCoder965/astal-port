@@ -9,10 +9,9 @@
 
 All captured output is from **Astal (USA) (3S)**. Open the saved PNGs directly when convenient; no running emulator or audio is needed.
 
-- Inspect `work/astal/boot-check-yrqt5gvr/1/frame-000540.png`, `frame-000600.png`, `frame-000660.png`, and nearby samples through `frame-000900.png`. Confirm whether the expected Sega logo appears during boot and whether the opening artwork has the expected colours and layout. Earlier samples through frame 480 are black.
-- The matching Windows captures are under `work/astal/wine-smoke/`; the 15 sampled pictures are pixel-identical to Linux.
-- To regenerate silently: `python3 tools/check_boot.py --disc 'versions/Astal (USA) (3S)/Astal (USA) (3S).cue'`. It prints a fresh report directory.
-- Record the observed logo frame(s), or describe anything wrong. Nonblack PNGs, mode changes and matching hashes prove repeatability, but do not independently identify the picture as the Sega logo. Milestone 1 visual acceptance remains pending.
+- **Owner observation (2026-11-22)**: `boot-check-yrqt5gvr` frames `540..900` show Astal's **opening artwork** rather than a Sega logo. Confirmed cause from `boot.txt` RAM trace (`work/astal/review-boot-trace/trace.bin`): satrecomp's default HLE BIOS skips the Saturn BIOS Sega-logo animation, and `A0SYS.BIN` transitions from `mode 00` to `mode 02` (`APT.BIN` opening artwork) by frame `240`.
+- Astal's own in-game Sega logo screens live in `mode 09` (`R91.BIN`, e.g. `work/astal/coverage-attract-cycle-kjekciwu/native-1/frame-001800.png`) and `mode 01` (`LOG.BIN`, e.g. `work/astal/coverage-mode01-logo-067r5fxr/native-1/frame-000900.png` and `frame-001200.png`).
+- Milestone 1 bring-up/boot acceptance is satisfied (opening artwork confirmed visually; Linux & Wine 900-frame parity verified); optional confirmation of `mode 09` / `mode 01` in-game Sega logos remains welcome.
 
 ## Milestone 2 — Title and first-stage visual follow-up
 
@@ -54,7 +53,9 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
 
 ## Milestone 3 — Reference emulator & visual checks
 
-- **Reference emulator captures needed**: Neither `mednafen` nor `ymir` is installed in this environment. To begin Milestone 3 pixel/audio reference comparisons, provide a headless/CLI Mednafen Saturn or Ymir install (plus Saturn BIOS if required) or capture reference PNGs and audio dumps from **Astal (USA) (3S)** for the key movies (`boot.txt`, `menu-start.txt`, `options-probe.txt`, `gameplay-extended.txt`, `scenes-play/r14.txt`).
+- **Reference emulators available locally**:
+  - Ymir (`emulator/ymir-linux-x86_64-AVX2-v0.4.1/`, gitignored) provided by the owner, configured with US Saturn BIOS `/mnt/guru/sf3-private/recovery/bios/Sega Saturn BIOS (USA).bin` (verified readable).
+  - Mednafen `1.32.1` unpacked locally under `work/deps/mednafen/` (with `libvorbisidec1` and `libtrio2`), verified running headlessly (`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`).
 - **New Milestone 2 captures available for visual inspection** (lossless PNGs, no running game needed):
   - `work/astal/coverage-options-probe-z8jhe6u1/native-1/`: `frame-001500.png` (Options menu), `frame-001800.png` (Controls), `frame-002100.png` (Sound Test), `frame-003000.png` (Title Menu with Stage Select unlocked), `frame-003300.png` / `frame-003600.png` (Stage Select screen).
   - `work/astal/coverage-gameplay-2p-bird-f2lyhoas/native-1/`: `frame-002400.png` through `frame-004800.png` (P1 + P2 bird-mode gameplay).

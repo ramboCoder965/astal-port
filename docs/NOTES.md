@@ -774,6 +774,12 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - Verified `19/19` Python unit tests pass and smoke-tested `tools/pngdiff.py` against `options-probe` Linux vs Wine `frame-001800.png` (`MATCH 320x224`, exit `0`) and `frame-001500.png` vs `frame-001800.png` (`DIFF`, exit `1`).
 - `mednafen` and `ymir` are not installed in this environment; logged the reference-capture prerequisite in `docs/HUMAN_CHECKS.md`.
 
+### Owner boot artwork observation & reference emulator setup (Ymir + Mednafen)
+
+- **Boot artwork vs Sega logo**: The owner inspected the boot captures and reported seeing opening artwork rather than a Sega logo. Tracing `boot.txt` (`work/astal/review-boot-trace/trace.bin`, frames `60..900`) confirms that satrecomp's default HLE BIOS skips the Saturn BIOS Sega-logo sequence and `A0SYS.BIN` transitions from `mode 00` to `mode 02` (`APT.BIN` opening artwork) by frame `240`; Astal's own Sega logo screens are `mode 09` (`R91.BIN`) and `mode 01` (`LOG.BIN`).
+- **Reference emulators**: Added `/emulator/` to `.gitignore` for the owner-provided Ymir (`emulator/ymir-linux-x86_64-AVX2-v0.4.1/`); verified the US Saturn BIOS path referenced in `Ymir.toml` (`/mnt/guru/sf3-private/recovery/bios/Sega Saturn BIOS (USA).bin`) is readable. Downloaded and unpacked Mednafen `1.32.1` (`mednafen`, `libvorbisidec1`, `libtrio2`) into `work/deps/mednafen/` and verified headless `--help` execution (`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`).
+
+
 
 
 

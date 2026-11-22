@@ -6,6 +6,7 @@
 /games/astal/recompiled/
 # Evaluation checkouts are never vendored implicitly
 /third_party/eval/
+/emulator/
 /build/
 /build-*/
 /cmake-build-*/
