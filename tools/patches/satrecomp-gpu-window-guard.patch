@@ -1,0 +1,15 @@
+diff --git a/video/layers.cpp b/video/layers.cpp
+index e42d978..5525009 100644
+--- a/video/layers.cpp
++++ b/video/layers.cpp
+@@ -204,8 +204,9 @@ void Renderer::WindowLine(uint32 row, const Set &set, std::vector<uint8> &out) {
+ 
+     if (set.enabled.size() > 2 && set.enabled[2]) {
+         const bool inverted = set.inverted[2];
++        const bool haveSpriteWindow = m_sprite.shadowOrWindow.size() >= width;
+         for (uint32 x = 0; x < width; x++) {
+-            const bool in = static_cast<bool>(m_sprite.shadowOrWindow[x]) != inverted;
++            const bool in = (haveSpriteWindow && static_cast<bool>(m_sprite.shadowOrWindow[x])) != inverted;
+             out[x] = isOr ? (out[x] | in) : (out[x] & in);
+         }
+     }

@@ -889,6 +889,14 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - **Gamepad defaults (Astal Type 0 action-based)**: `C`/Jump = South, `B`/Attack = West, `A`/Bird = East, `X` = North, `Y` = Left Shoulder, `Z` = Right Shoulder, `L`/`R` = Triggers, `Start` = Start.
   - **P2 keyboard defaults** (non-colliding with P1, look keys, and frontend hotkeys): `T/G/F/H` directions, `Right Shift` Start, `V/B/N` (`A/B/C`), `M/,/.` (`X/Y/Z`), `R/Y` (`L/R`), enabling 2P bird mode and the two-controller Secret Mode code without a second pad.
 
+### Final Boss (`R64.BIN`) GPU Crash Root Cause & Fix (`tools/patches/satrecomp-gpu-window-guard.patch`)
+
+- **Reproduced & diagnosed**: Running Final Boss (`R64.BIN`) via `VISUAL TEST` in `--video gpu` (`SDL_VIDEODRIVER=offscreen`, `SATRECOMP_GPU_NO_READ=1`) crashed with `SIGSEGV` (`-11`); `--video software` did not crash.
+- **GDB stack trace**: `Renderer::RenderLine` -> `Renderer::GpuRow` -> `Renderer::WindowLines` -> `Renderer::WindowLine<WindowSet<3>>` (`third_party/eval/satrecomp/video/layers.cpp:205-211`).
+- **Root cause**: `R64.BIN` enables the sprite window bit (`set.enabled[2]`) on a scroll layer. In software mode, `ComposeLine` calls `SpriteLine` before `WindowLines`, sizing `m_sprite.shadowOrWindow` to `width`. In GPU mode (`GpuRow`), sprites are drawn on the GPU, so `SpriteLine` never runs and `m_sprite.shadowOrWindow` is empty (`size() == 0`), causing an out-of-bounds read in `WindowLine`.
+- **Fix**: Guarded `m_sprite.shadowOrWindow` in `Renderer::WindowLine` with `haveSpriteWindow = m_sprite.shadowOrWindow.size() >= width` (`tools/patches/satrecomp-gpu-window-guard.patch`, reverse-check verified).
+- **Verified**: `--video gpu` `R64` `VISUAL TEST` (`3,600` frames) now completes with exit code `0` (`3,318` VDP1 draws).
+
 
 
 
