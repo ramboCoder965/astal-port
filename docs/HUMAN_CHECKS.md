@@ -51,3 +51,11 @@ New Linux-verified coverage runs exercise `LOG.BIN` (mode 01), `BPT.BIN` (mode 0
 ## Later checks
 
 An interpreter boot build exists; gameplay and full sound correctness are not yet established. Screen, sound, controller and real-Windows checks will receive exact commands and expected behavior when their milestone builds exist.
+
+## Milestone 3 — Reference emulator & visual checks
+
+- **Reference emulator captures needed**: Neither `mednafen` nor `ymir` is installed in this environment. To begin Milestone 3 pixel/audio reference comparisons, provide a headless/CLI Mednafen Saturn or Ymir install (plus Saturn BIOS if required) or capture reference PNGs and audio dumps from **Astal (USA) (3S)** for the key movies (`boot.txt`, `menu-start.txt`, `options-probe.txt`, `gameplay-extended.txt`, `scenes-play/r14.txt`).
+- **New Milestone 2 captures available for visual inspection** (lossless PNGs, no running game needed):
+  - `work/astal/coverage-options-probe-z8jhe6u1/native-1/`: `frame-001500.png` (Options menu), `frame-001800.png` (Controls), `frame-002100.png` (Sound Test), `frame-003000.png` (Title Menu with Stage Select unlocked), `frame-003300.png` / `frame-003600.png` (Stage Select screen).
+  - `work/astal/coverage-gameplay-2p-bird-f2lyhoas/native-1/`: `frame-002400.png` through `frame-004800.png` (P1 + P2 bird-mode gameplay).
+  - `work/astal/coverage-r*-*/native-1/`: post-load boss and action-stage captures (`scenes-play/r12`..`r64`).

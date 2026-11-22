@@ -768,6 +768,13 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - **`tools/build_windows.sh`**: Updated to reuse prebuilt `work/deps/SDL-windows` and `work/deps/zlib-windows` when `third_party/eval/{SDL,zlib}` are absent; verified `ASTAL_MINGW_ROOT="$PWD/work/deps/mingw/usr" sh tools/build_windows.sh` exits 0 cleanly.
 - **`stage-select.txt` Wine parity**: Passed `--wine-reference` against `/home/buheshma/Development/Astal/work/astal/coverage-stage-select-9h6uq7ma/report.json` (`1,400` frames, `--test-write 637:060DBB82:0004 --expect-mode 4`, `176,906,553` compiled blocks, `0` fallbacks, exact hashes/PNGs; report `work/astal/coverage-stage-select-cgcjmpmw/report.json`). All **52/52** movies in `games/astal/movies/` now pass Linux and Wine parity, completing Milestone 2.
 
+## 2026-11-22 — Milestone 3 kickoff: `tools/pngdiff.py`
+
+- Added `tools/pngdiff.py` (with unit tests in `tools/test_pngdiff.py`) to perform pixel-exact RGBA PNG comparisons (`diff_pixels`, `diff_percent`, `max_channel_delta`, `mean_abs_delta`, `bbox`, and optional lossless `.png` diff visualization).
+- Verified `19/19` Python unit tests pass and smoke-tested `tools/pngdiff.py` against `options-probe` Linux vs Wine `frame-001800.png` (`MATCH 320x224`, exit `0`) and `frame-001500.png` vs `frame-001800.png` (`DIFF`, exit `1`).
+- `mednafen` and `ymir` are not installed in this environment; logged the reference-capture prerequisite in `docs/HUMAN_CHECKS.md`.
+
+
 
 
 
