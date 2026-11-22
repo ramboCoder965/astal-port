@@ -730,6 +730,37 @@ All 10 movies pass full Linux `tools/check_coverage.py` parity suites (50 runs /
 
 All 11 action stages and all 5 boss rounds now have post-load Linux parity coverage under `games/astal/movies/scenes-play/`.
 
+### Final `89,347`-block Windows cross-build & Wine `--wine-reference` validation (23/23 suites)
+
+Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` generated files) with MinGW-w64 against `work/deps/{SDL-windows,zlib-windows}` and validated all 23 new/updated movies under Wine (`--wine-reference` against each saved Linux report, using matching `--shot-every` intervals, zero interpreter fallbacks, zero single-stepped instructions, zero lifted routines, clear code-write audits, and exact per-frame hash and PNG matches):
+
+| Movie | Frames | Wine `--wine-reference` report |
+|---|---:|---|
+| `attract-cycle.txt` | 6,600 | `work/astal/coverage-attract-cycle-0j67j_t1/report.json` |
+| `gameplay-extended.txt` | 5,400 | `work/astal/coverage-gameplay-extended-jpy91crs/report.json` |
+| `mode01-logo.txt` | 1,800 | `work/astal/coverage-mode01-logo-k7en8a8x/report.json` |
+| `mode03-bpt.txt` | 3,600 | `work/astal/coverage-mode03-bpt-yfigp_x8/report.json` |
+| `mode05-cpt.txt` | 2,400 | `work/astal/coverage-mode05-cpt-bjb5j_0r/report.json` |
+| `mode07-autodemo.txt` | 3,600 | `work/astal/coverage-mode07-autodemo-ulw720x0/report.json` |
+| `options-probe.txt` | 3,600 | `work/astal/coverage-options-probe-6xhh1xf4/report.json` |
+| `gameplay-2p-bird.txt` | 4,800 | `work/astal/coverage-gameplay-2p-bird-71ptd48n/report.json` |
+| `scenes-play/r14.txt` | 5,400 | `work/astal/coverage-r14-kjv6fxe3/report.json` |
+| `scenes-play/r23.txt` | 5,400 | `work/astal/coverage-r23-bz_vr2p5/report.json` |
+| `scenes-play/r43.txt` | 5,400 | `work/astal/coverage-r43-u56jr1ip/report.json` |
+| `scenes-play/r53.txt` | 5,400 | `work/astal/coverage-r53-dfcfvwlh/report.json` |
+| `scenes-play/r64.txt` | 5,400 | `work/astal/coverage-r64-ebtoql6q/report.json` |
+| `scenes-play/r22.txt` | 5,400 | `work/astal/coverage-r22-mf2y6xvr/report.json` |
+| `scenes-play/r31.txt` | 5,400 | `work/astal/coverage-r31-hptlxidc/report.json` |
+| `scenes-play/r41.txt` | 5,400 | `work/astal/coverage-r41-o0d3x1i5/report.json` |
+| `scenes-play/r12.txt` | 5,400 | `work/astal/coverage-r12-y580_tbe/report.json` |
+| `scenes-play/r13.txt` | 5,400 | `work/astal/coverage-r13-r83687vg/report.json` |
+| `scenes-play/r21.txt` | 5,400 | `work/astal/coverage-r21-csn4n7xr/report.json` |
+| `scenes-play/r24.txt` | 5,400 | `work/astal/coverage-r24-wont76bz/report.json` |
+| `scenes-play/r33.txt` | 5,400 | `work/astal/coverage-r33-limoh__d/report.json` |
+| `scenes-play/r42.txt` | 5,400 | `work/astal/coverage-r42-yg6lkiv2/report.json` |
+| `scenes-play/r51.txt` | 5,400 | `work/astal/coverage-r51-c644b9zd/report.json` |
+
+
 
 
 
