@@ -779,6 +779,20 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - **Boot artwork vs Sega logo**: The owner inspected the boot captures and reported seeing opening artwork rather than a Sega logo. Tracing `boot.txt` (`work/astal/review-boot-trace/trace.bin`, frames `60..900`) confirms that satrecomp's default HLE BIOS skips the Saturn BIOS Sega-logo sequence and `A0SYS.BIN` transitions from `mode 00` to `mode 02` (`APT.BIN` opening artwork) by frame `240`; Astal's own Sega logo screens are `mode 09` (`R91.BIN`) and `mode 01` (`LOG.BIN`).
 - **Reference emulators**: Added `/emulator/` to `.gitignore` for the owner-provided Ymir (`emulator/ymir-linux-x86_64-AVX2-v0.4.1/`); verified the US Saturn BIOS path referenced in `Ymir.toml` (`/mnt/guru/sf3-private/recovery/bios/Sega Saturn BIOS (USA).bin`) is readable. Downloaded and unpacked Mednafen `1.32.1` (`mednafen`, `libvorbisidec1`, `libtrio2`) into `work/deps/mednafen/` and verified headless `--help` execution (`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`).
 
+### Safeguarded Mednafen capture (`tools/capture_mednafen.py`) & `tools/audiodiff.py`
+
+- **Oversized recording root cause & fix**: Unconstrained Mednafen `-qtrecord -qtrecord.vcodec raw` recorded Saturn at `10560x480` uncompressed (~15.2 MB/frame), reaching 10.4 GB and exhausting disk space. Added `tools/capture_mednafen.py` (with unit tests in `tools/test_capture_mednafen.py`) enforcing:
+  - Pre-flight disk-space floor (`--min-free-mb`, default `2048` MiB)
+  - Strict codec allowlist (`cscd` or `png` only; `raw` rejected)
+  - Live watchdog polling every `0.2s` for `--seconds`, `--max-mb` (default `128` MiB), and disk floor
+  - Automatic lossless PNG extraction via `ffmpeg` (`scale=320:224:flags=neighbor` when needed) followed by deletion of `video.mov`
+- **Audio comparison (`tools/audiodiff.py`, `tools/test_audiodiff.py`)**: Compares `.wav` and raw `s16le` `.pcm` (`SATRECOMP_AUDIO_DUMP`) files (`frames`, `rms`, `peak`, `first_nonzero_frame`, `max_sample_delta`, `rms_diff`, `correlation`). All **24/24** Python unit tests pass.
+- **First Mednafen-vs-Astal boot reference capture**:
+  - Mednafen (`work/astal/m3-ref-mednafen-boot/capture.json`): `cscd` codec, `20.6s`, `peak_mov_bytes=61,284,378` (58.4 MiB, deleted after extraction), `audio.wav` `1,009,115` frames (`22.8824s`, `rms=0.023165`, `peak=0.399384`, `first_nz=77191`), `23` extracted PNGs (`sec-003..014` BIOS logo/copyright, `sec-021..023` `APT.BIN` opening artwork).
+  - Astal (`work/astal/m3-astal-boot-audio/boot.pcm`): `664,016` frames (`15.0571s`, `rms=0.019543`, `peak=0.158447`, `first_nz=240056`).
+  - Nearest 1-fps opening-artwork comparison (`frame-000720.png` vs `sec-023.png`): `mean_abs_delta=20.128582`, `max_delta=248` (reflecting 1-fps phase offset, `682x448 -> 320x224` Mednafen downscale, and missing VDP2 colour calculation in `satrecomp`).
+
+
 
 
 
