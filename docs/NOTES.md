@@ -897,6 +897,12 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - **Fix**: Guarded `m_sprite.shadowOrWindow` in `Renderer::WindowLine` with `haveSpriteWindow = m_sprite.shadowOrWindow.size() >= width` (`tools/patches/satrecomp-gpu-window-guard.patch`, reverse-check verified).
 - **Verified**: `--video gpu` `R64` `VISUAL TEST` (`3,600` frames) now completes with exit code `0` (`3,318` VDP1 draws).
 
+### `visual_test.cpp` Scene Label Audit & Fix
+
+- Audited all `kEffectEntries` and `kStageEntries` against `work/disc/3S/R*.BIN` `.P16` track references, `R94.BIN` Sound Test titles, and `coverage-r*-*/native-1/frame-002400.png`:
+  - `R21`/`R22` are **Volcanic Valley** (lava & fire dragon), `R23` is **Sea of Clouds**, `R24` is **Boss 2** (cavern vortex), `R31` is **The River of Dreams** (swirling water), `R33` is **The Forest Fiend** (vortex floor & vines), `R41` is **Glacial Rift** (ice cavern & mist), `R42` is **The Crystal Palace** (purple/cyan crystal cavern), `R51` is **The Plains of Destiny**, and `R12` is **Into the Darkness** (dark stalactite cave & light shafts).
+- Updated `games/astal/src/visual_test.cpp` labels/routing accordingly and verified item 1 (`Water & River Waves [R31]`) loads `R31.BIN` (`mode=6, round=3, stage=1`).
+
 
 
 
