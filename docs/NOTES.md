@@ -826,6 +826,12 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - `kCurrentHpByte`/`kMaxHpByte` (`0x060dbd38`/`0x060dbd39`) are hardcoded to `3` at 6 sites in `kMode05Handler`; `kContinuesUsedLong` (`0x060dbd34`) is checked `>= 1` in `R95.BIN` (`0x0602bb04`).
   - `"ASS HEAD"` (`0x060c2cf0`), `"ASS PALETTE"` (`0x060c2cfc`), and `"ASS SCHAR"` (`0x060c2d08`) are stripped developer log strings in `A0SYS.BIN` `0x060b2898` passed to a no-op `rts; nop` stub at `0x060beb94` — not an unused display mode.
 
+### Disc verification (`tools/verify_disc.py`) & release hygiene scanner (`tools/package_check.py`)
+
+- Added `tools/verify_disc.py` (`tools/test_verify_disc.py`) to validate `.cue` track SHA-256 hashes against canonical **Astal (USA) (3S)** (distinguishing 3S from 1S/2S via Track 2). Verified live on `versions/Astal (USA) (3S)/Astal (USA) (3S).cue` (`OK`).
+- Added `tools/package_check.py` (`tools/test_package_check.py`) to scan directories and `.zip`/`.tar.*` archives for disc file hashes, Saturn headers/BIOS images, `.cue`/`.bmp` files, and generated `blocks*.cpp`/`blocks.txt`. Verified live on `docs/` and `games/` against `work/disc/3S` (`CLEAN`). All **28/28** Python unit tests pass.
+
+
 
 
 
