@@ -1,0 +1,2 @@
+# Patch context includes a leading space before blank lines and Make recipe tabs.
+tools/patches/*.patch -whitespace

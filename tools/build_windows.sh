@@ -14,8 +14,8 @@ cmake -S third_party/eval/zlib -B build/zlib-windows -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DCMAKE_BUILD_TYPE=Release
 cmake --build build/zlib-windows --target zlibstatic --parallel 4
 cmake -E copy third_party/eval/zlib/zlib.h build/zlib-windows/zlib.h
-mkdir -p work/astal/gen
-python3 third_party/eval/satrecomp/tools/gamecfg.py --header work/astal/gen/game_info.h astal
+# Use exactly the Linux translation settings and current block database.
+make gen
 cmake -S third_party/eval/satrecomp -B build/astal-windows -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DCMAKE_BUILD_TYPE=Release \
     -DGAME=astal -DGAME_DIR="$root/games/astal" -DWORK_DIR="$root/work/astal" \

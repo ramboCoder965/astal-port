@@ -1,0 +1,3 @@
+# Original boot with both pads released. No patches or optional features.
+# frame  player1  player2 (pressed Saturn pad bits, hexadecimal)
+0 0000 0000

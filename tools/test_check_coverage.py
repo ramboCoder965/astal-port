@@ -1,0 +1,56 @@
+"""Prevent incomplete runs or silent interpreter fallback from passing coverage checks."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from check_coverage import compare, read_hashes, read_stats
+
+
+def statistics(recompiled=100, interpreted=0, single=0, lifted=0):
+    return (f'block runs: recompiled {recompiled} (100.00%), interpreted {interpreted} (0.00%), '
+            f'single-stepped {single}, lifted routines run {lifted} times\n(audit: none went unnoticed)\n')
+
+
+class CoverageChecks(unittest.TestCase):
+    def test_fallback_and_empty_execution_fail(self):
+        for log in (statistics(interpreted=1), statistics(recompiled=0), statistics(single=1),
+                    statistics(lifted=1), ''):
+            with self.subTest(log=log), self.assertRaises(RuntimeError):
+                read_stats(log, translated=True)
+
+    def test_interpreter_control_is_checked(self):
+        self.assertEqual(read_stats(statistics(0, 100), translated=False)['interpreted'], 100)
+        with self.assertRaises(RuntimeError):
+            read_stats(statistics(), translated=False)
+
+    def test_runtime_exceptions_and_stale_code_fail(self):
+        for message in ('stopped by an exception', 'BIOS service at', "doesn't match this runtime",
+                        'AUDIT: changes went unnoticed'):
+            with self.subTest(message=message), self.assertRaises(RuntimeError):
+                read_stats(statistics() + message, translated=True)
+
+    def test_missing_code_audit_fails(self):
+        with self.assertRaises(RuntimeError):
+            read_stats(statistics().replace('(audit: none went unnoticed)', ''), translated=True)
+
+    def test_hashes_require_complete_ordered_frames(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'hashes.txt'
+            path.write_bytes(b'1 0123456789abcdef\r\n2 fedcba9876543210\r\n')
+            self.assertEqual(len(read_hashes(path, 2)), 2)
+            for text in ('1 0123456789abcdef\n', '1 0123456789abcdef\n1 0123456789abcdef\n',
+                         '1 not-a-hash\n2 fedcba9876543210\n'):
+                path.write_text(text)
+                with self.subTest(text=text), self.assertRaises(RuntimeError):
+                    read_hashes(path, 2)
+
+    def test_state_or_pixel_mismatch_fails(self):
+        baseline = {'hashes': ['1 0123456789abcdef'], 'pictures': {'frame.png': [320, 224, 'aaa']}}
+        compare(baseline, dict(baseline, name='same'))
+        for change in ({'hashes': ['1 fedcba9876543210']}, {'pictures': {'frame.png': [320, 224, 'bbb']}}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                compare(baseline, dict(baseline, name='changed', **change))
+
+
+if __name__ == '__main__':
+    unittest.main()

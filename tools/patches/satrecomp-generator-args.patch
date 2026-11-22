@@ -1,0 +1,22 @@
+diff --git a/build.mk b/build.mk
+index 2ecad8b..e9c22cf 100644
+--- a/build.mk
++++ b/build.mk
+@@ -46,6 +46,8 @@ FRAMES ?= 3000
+ RUN_ARGS = --disc "$(DISC)" --backup $(WORK)/backup.bin
+ # Blocks to translate: the game's (work RAM above the BIOS's area); with a BIOS image, everything recorded
+ GEN_REGIONS = --region 00200000-00300000 --region 06002000-08000000
++# Extra translator options selected by the game (for example, conservative block grouping).
++RECOMP_ARGS ?=
+ 
+ .PHONY: all setup configure port gen run record check check-rewrites check-common check-toolkit ref gen-ref record-ref verify launcher app clean
+ all: port
+@@ -75,7 +77,7 @@ gen:
+ 	@$(CFG) --header $(GEN)/game_info.h $(GAME)
+ 	@if [ -f $(BLOCKS) ]; then \
+ 		python3 $(SR)/tools/recomp.py --blocks $(BLOCKS) --ops $(SR)/machine/sh2_ops.h --out $(GEN) \
+-			--stops "$(shell $(CFG) sync_points $(GAME))" $(GEN_REGIONS); \
++			--stops "$(shell $(CFG) sync_points $(GAME))" $(GEN_REGIONS) $(RECOMP_ARGS); \
+ 	fi
+ 
+ configure:

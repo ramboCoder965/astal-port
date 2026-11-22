@@ -1,0 +1,13 @@
+diff --git a/tools/check.sh b/tools/check.sh
+index 5fa188f..f00c70d 100755
+--- a/tools/check.sh
++++ b/tools/check.sh
+@@ -20,7 +20,7 @@ mkdir -p "$WORK/check"
+ run() { # name, then environment settings
+     name=$1
+     shift
+-    env "$@" "$PORT" --disc "$DISC" --headless --frames "$FRAMES" ${MOVIE:+--movie "$MOVIE"} \
++    env "$@" "$PORT" --disc "$DISC" --headless --mute --frames "$FRAMES" ${MOVIE:+--movie "$MOVIE"} \
+         --hash-log "$WORK/check/${TAG}_$name.txt" > "$WORK/check/${TAG}_$name.log" 2>&1 &
+ }
+ run interpreter SATRECOMP_NO_BLOCKS=1 SATRECOMP_NO_CALLS=1

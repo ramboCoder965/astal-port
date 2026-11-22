@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -27,19 +28,21 @@ def main():
         run = folder / str(number)
         run.mkdir()
         with (run / 'run.log').open('w') as log:
+            environment = {k: v for k, v in os.environ.items() if not k.startswith('SATRECOMP_')}
+            environment.update(SATRECOMP_NO_BLOCKS='1', SATRECOMP_NO_CALLS='1')
             subprocess.run([
                 str(args.exe.resolve()), '--disc', str(args.disc.resolve()),
                 '--headless', '--mute', '--video', 'software', '--frames', str(args.frames),
                 '--backup', str(run / 'backup.bin'), '--settings', str(run / 'settings.ini'),
                 '--shot-every', f'60:{run}/frame-', '--hash-log', str(run / 'hashes.txt'),
                 '--stats',
-            ], stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
+            ], env=environment, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
         hashes = (run / 'hashes.txt').read_bytes()
         if len(hashes.splitlines()) != args.frames:
             raise RuntimeError(f'{run}: incomplete per-frame hashes')
         log = (run / 'run.log').read_text()
         if not re.search(r'blocks in build 0 \(and 0 functions', log):
-            raise RuntimeError(f'{run}: expected interpreter-only executable')
+            raise RuntimeError(f'{run}: expected interpreter-only execution')
         if 'stopped by an exception' in log or 'not implemented' in log:
             raise RuntimeError(f'{run}: runtime reported an exception or missing BIOS service')
         pictures = {}
