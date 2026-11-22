@@ -1,0 +1,11 @@
+# Probe the boot/menu path with short Start presses; destination is checked from RAM.
+# Start = bit 11 in satrecomp's Saturn pad format.
+0 0000 0000
+600 0800 0000
+604 0000 0000
+900 0800 0000
+904 0000 0000
+1200 0800 0000
+1204 0000 0000
+1500 0800 0000
+1504 0000 0000
