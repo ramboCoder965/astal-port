@@ -707,5 +707,29 @@ Note: `r22`, `r43`, `r53`, `r64`, `r41` transition to mode `08`/`09` after stage
 - **Fixed `games/astal/movies/options-probe.txt` Stage Select entry**: Removed the extra Down press after unlocking P1 Stage Select (`2970 2000`) so `2940 2000` moves cursor `1 (OPTIONS) -> 2 (STAGE SELECT)` rather than wrapping to `0 (GAME START)`. Verified via `work/astal/probe-options-v3/trace.bin` (`mode=0008`, `title_res=0000`, `sec32=1`, `stgsel32=1` across `f=2900..3600`, `0` new blocks needed) and full Linux `check_coverage.py --expect-mode 8` (`427,273,326` compiled blocks, `0` fallbacks, hash-log SHA-256 `da874c4e850737850289c6f9c5c637f8741dd7e3d9e9f952aa4f5b3ac78d0b07`, report `work/astal/coverage-options-probe-z8jhe6u1/report.json`).
 - **Windows cross-build & Wine smoke checkpoint**: Cross-built `build/astal-windows/astal.exe` (156 MB, 79,762 blocks) against pre-installed `work/deps/{SDL-windows,zlib-windows}` (note: `tools/build_windows.sh` fails in this checkout unless `third_party/eval/{SDL,zlib}` are present or the script reuses `work/deps/`). Wine `--wine-reference` smoke tests passed on `options-probe.txt` (pre-cleanup 3,600f, `work/astal/coverage-options-probe-h5xmph_1/report.json`) and `scenes-play/r14.txt` (5,400f, `work/astal/coverage-r14-t_8gfcax/report.json`) with zero fallbacks and exact Linux/Wine hash and PNG parity.
 
+### Remaining 7 action stages (`r12, r13, r21, r24, r33, r42, r51`), `r23`/`r31` non-Start refinement, and `gameplay-2p-bird.txt` (Linux)
+
+Added post-load gameplay/combat/2P-bird movies (without `0800` Start presses, so scene exits cannot launch `mode 05`) for the remaining 7 action stages (`r12`, `r13`, `r21`, `r24`, `r33`, `r42`, `r51`), updated `scenes-play/r23.txt` and `scenes-play/r31.txt` to remove the Start presses, and extended `games/astal/movies/gameplay-2p-bird.txt` to 4,800 frames.
+
+Unioning the 10 isolated recordings (`work/astal/probe-scenes-play-2/*/blocks.txt`) into `work/astal/blocks.txt` yields **89,347 records (+9,585 new) at 63,467 addresses**, with **18,897 multi-version addresses** (SHA-256 `3703f10c49ae33085b415abc16fae57ae3644e5dcc3a74baa7787d0917beefce`). Conservative generation (`--max-function-blocks 1`) emits **1,222,896 instructions** across 224 files, zero fused functions, zero skipped blocks.
+
+All 10 movies pass full Linux `tools/check_coverage.py` parity suites (50 runs / 267,000 frames total) with zero interpreter fallbacks, zero single-stepped instructions, zero lifted routines, exact hash/PNG matches, clear code-write audits, and zero unknown CD commands:
+
+| Movie | Frames | New blocks found | Verified `mode 06` span | End mode | Compiled blocks / native run | Hash-log SHA-256 | Linux report |
+|---|---:|---:|---|---:|---:|---|---|
+| `scenes-play/r12.txt` | 5,400 | +1184 | `1800..4800` | `08` | 608,261,894 | `05d81dd8e82cdc75d104b664ce678232c75c221432cbd59c2a009cb85d34df01` | `work/astal/coverage-r12-_w9w2u6u/report.json` |
+| `scenes-play/r13.txt` | 5,400 | +679 | `1800..2700` | `03` | 654,959,175 | `8b90c10da11584302d5544ba3f6920be47cfc8e706399102da7b4617530349ce` | `work/astal/coverage-r13-27x5x14y/report.json` |
+| `scenes-play/r21.txt` | 5,400 | +874 | `1800..3900` | `09` | 639,227,267 | `f5fde841f3c7bb339d626b6b357243aad080c236318aeb759c4c7867b1abef49` | `work/astal/coverage-r21-_vwevj6b/report.json` |
+| `scenes-play/r24.txt` | 5,400 | +561 | `1800..3000` | `09` | 649,473,972 | `da4209cf2030d3988a290e2943b318efead2233853f5158a30b9ffdeba317e12` | `work/astal/coverage-r24-he8kzufe/report.json` |
+| `scenes-play/r33.txt` | 5,400 | +541 | `1800..5400` | `06` | 624,789,783 | `159f0edfaa24c5d72cde74b1793bbace3692c7bf6608560389978f5d85116c96` | `work/astal/coverage-r33-6kvbqhx5/report.json` |
+| `scenes-play/r42.txt` | 5,400 | +911 | `1800..4200` | `08` | 653,259,512 | `731b0d401d32e3074f435006f40ea6e0f1ab1ea037c00002867bbe3b24acf511` | `work/astal/coverage-r42-84qvumf9/report.json` |
+| `scenes-play/r51.txt` | 5,400 | +918 | `1800..3900` | `08` | 655,959,960 | `49ac65ab40b4d725749827ee81ff6658cb40faf8941c81c696f4827f31146741` | `work/astal/coverage-r51-7gd_ty1x/report.json` |
+| `scenes-play/r23.txt` | 5,400 | +305 | `1800..2700` | `09` | 638,615,673 | `372de2fe1b602fcaee47178810dc0430700ec7813d45e8f97c8082d77e2d693e` | `work/astal/coverage-r23-exniaip3/report.json` |
+| `scenes-play/r31.txt` | 5,400 | +324 | `1800..2700` | `09` | 632,285,088 | `1b87312fcc01e9d01fca4df3a82826c672bd13c40ca6d38137dcae1a966da6c8` | `work/astal/coverage-r31-s31bqdbg/report.json` |
+| `gameplay-2p-bird.txt` | 4,800 | +0 | `mode 05` | `05` | 588,986,292 | `23f8399744ebb2f13c3a7f8a09af1a22ea378c4566e4b7e8d8d6380f7d101596` | `work/astal/coverage-gameplay-2p-bird-f2lyhoas/report.json` |
+
+All 11 action stages and all 5 boss rounds now have post-load Linux parity coverage under `games/astal/movies/scenes-play/`.
+
+
 
 
