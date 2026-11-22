@@ -843,6 +843,14 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - Verified each of the 5 features individually ON via headless `--dump-ram`: `vhs_logo` (`mode=0001` @400f/600f), `alt_title` (`mode=0004` @1050f), `debug_display` (`dbg=0001` @400f), `unlock_stage_select` (`secret=1, stage_select=1` @1050f), and `jp_difficulty` (`cur_hp=5, max_hp=5, continues=0` @3600f).
 - Checked `which glslangValidator spirv-cross`: neither tool is installed in this environment, so GPU-backend shader (`video/shaders.inc`) regeneration for VDP2 colour calculation is deferred.
 
+### Shader Tools (`glslangValidator`, `spirv-cross`) & GPU-Mode VDP2 Colour Calculation
+
+- Unpacked Ubuntu `glslang-tools` (`16.2.0`), `spirv-tools`, and `spirv-cross` into untracked `work/deps/shader-tools/` and regenerated `third_party/eval/satrecomp/video/shaders.inc` via `tools/gen_shaders.py`.
+- Implemented VDP2 colour calculation in the GPU backend (`video/frame.h`, `video/renderer.cpp` `GpuEndFrame()`, `video/gpu.cpp` `ComposeUniforms`, `video/shaders/compose.frag`): tracks top and second-highest priority layers, evaluates sprite CC conditions (`0..3`) and layer CC enable masks, applies sprite shadow/colour offsets to both layers, and performs additive or 5-bit ratio blending (`ccCtrl`, `ccSpriteLow/High`, `ccLayerLow/High`).
+- Exported all software and GPU VDP2 colour-calculation changes into `tools/patches/satrecomp-vdp2-color-calc.patch` (reverse-check verified on `third_party/eval/satrecomp`).
+- Rebuilt Linux (`build/astal-dev/astal`) and MinGW-w64 Windows (`build/astal-windows/astal.exe`); software determinism on `boot.txt` (`900`f, `work/astal/coverage-boot-pxb0n_b2/report.json`) retains exact `hash_log_sha256` (`60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, `0` fallbacks).
+- Headless `--video gpu` probe (`SDL_VIDEODRIVER=dummy`) reports `No GPU renderer (No supported SDL_GPU backend found!): drawing in software` and exits cleanly; live GPU-window visual check is logged in `docs/HUMAN_CHECKS.md`.
+
 
 
 
