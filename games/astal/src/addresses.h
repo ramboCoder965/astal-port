@@ -59,7 +59,9 @@ inline constexpr std::uint32_t kVideoSyncRequested = 0x060f5afc;
 inline constexpr std::uint32_t kVideoSyncBusy = 0x060f5b00;
 
 // Pad read & controller state RAM (A0SYS.BIN).
-inline constexpr std::uint32_t kPadRead = 0x060b804c; // Calls SBL PER_GetPer (0x060dfd98) and repeat helper (0x060b835a)
+// Note: Function entry addresses and hardware/RAM literal pools are verified from A0SYS.BIN;
+// SBL library names (kPer*, kGfs*, kScl*, kSpr2*) are inferred from call/register patterns rather than debug symbols.
+inline constexpr std::uint32_t kPadRead = 0x060b804c; // Calls kPerGetPer (0x060dfd98) and repeat helper (0x060b835a)
 inline constexpr std::uint32_t kPerGetPer = 0x060dfd98;
 inline constexpr std::uint32_t kPadRepeatHelper = 0x060b835a;
 inline constexpr std::uint32_t kPad1RemappedHeld = 0x060cf588;
@@ -109,11 +111,11 @@ inline constexpr std::uint32_t kObjectUpdateLoop = 0x060baf08;
 inline constexpr std::uint32_t kObjectPoolInit = 0x060baf70;
 inline constexpr std::uint32_t kObjectAlloc = 0x060bafb8;
 
-// Options / Secret Mode / Stage Select flags in resident RAM.
-inline constexpr std::uint32_t kSecretModeFlag = 0x060dbbd0; // Set to 1 on Options exit after P2 Secret Mode code
-inline constexpr std::uint32_t kStereoModeWord = 0x060dbbd4;
-inline constexpr std::uint32_t kDifficultyWord = 0x060dbbe0;
-inline constexpr std::uint32_t kLivesSettingWord = 0x060dbbe4;
-inline constexpr std::uint32_t kStageSelectUnlockedFlag = 0x060dbcb8; // Set to 1 on Title Menu after P1 Stage Select code
+// Options / Secret Mode / Stage Select flags in resident RAM (32-bit big-endian longwords).
+inline constexpr std::uint32_t kSecretModeFlag = 0x060dbbd0; // 32-bit BE longword (0 or 1; set on Options exit after P2 Secret Mode code)
+inline constexpr std::uint32_t kStereoModeLong = 0x060dbbd4; // 32-bit BE longword (0=STEREO, 1=MONO)
+inline constexpr std::uint32_t kDifficultyLong = 0x060dbbe0; // 32-bit BE longword (1..7)
+inline constexpr std::uint32_t kLivesSettingLong = 0x060dbbe4; // 32-bit BE longword (lives - 1)
+inline constexpr std::uint32_t kStageSelectUnlockedFlag = 0x060dbcb8; // 32-bit BE longword (0 or 1; set on Title Menu after P1 Stage Select code)
 
 } // namespace astal
