@@ -76,6 +76,32 @@ def compare(reference, candidate):
         raise RuntimeError(f"{candidate['name']}: sampled pixels differ from interpreter")
 
 
+WARNING_PREFIXES = (
+    'CD drive:',
+    'video: composition',
+    'video: layers',
+    'video: unsupported',
+    'video: RBG0:',
+    'video: NBG',
+    'video: sprites (framebuffer rotation)',
+    'sound CPU:',
+    'satrecomp: the CD drive did not get ready',
+)
+
+
+def collect_warnings(log):
+    return [line for line in log.splitlines()
+            if line.startswith(WARNING_PREFIXES) or 'CPU: illegal instruction' in line]
+
+
+def infer_shot_every(pictures):
+    for name in sorted(pictures):
+        match = re.fullmatch(r'frame-(\d+)\.png', name)
+        if match:
+            return int(match[1])
+    return None
+
+
 def run(args, folder, name, mode, windows=False):
     destination = folder / name
     destination.mkdir()
@@ -92,6 +118,10 @@ def run(args, folder, name, mode, windows=False):
     elif mode == 'blocks':
         environment.update(SATRECOMP_NO_FUNCTIONS='1', SATRECOMP_NO_CALLS='1')
     if windows:
+        wine_dir = args.wine.resolve().parent
+        if 'WINEDLLPATH' not in environment and ((wine_dir / 'x86_64-unix').exists() or
+                                                  (wine_dir / 'x86_64-windows').exists()):
+            environment['WINEDLLPATH'] = str(wine_dir)
         environment.update(WINEPREFIX=str(args.wine_prefix.resolve()), WINEDEBUG='-all',
                            WINEDLLOVERRIDES='winemenubuilder.exe=d;winedbg.exe=d')
         command = [str(args.wine.resolve()), str(args.windows_exe.resolve())]
@@ -126,8 +156,7 @@ def run(args, folder, name, mode, windows=False):
             pictures[picture.name] = [*pixels.size, hashlib.sha256(pixels.tobytes()).hexdigest()]
     if len(pictures) != args.frames // args.shot_every:
         raise RuntimeError(f'{destination}: missing sampled pictures')
-    warnings = [line for line in log.splitlines() if line.startswith(('CD drive:', 'video: composition',
-                                                                   'video: layers', 'video: unsupported'))]
+    warnings = collect_warnings(log)
     return {'name': name, 'stats': stats, 'hashes': hashes, 'pictures': pictures, 'end_mode': mode,
             'runtime_warnings': warnings}
 
@@ -139,7 +168,7 @@ def main():
     parser.add_argument('--frames', type=int, default=900)
     parser.add_argument('--exe', type=Path, default=Path('build/astal-dev/astal'))
     parser.add_argument('--out', type=Path, default=Path('work/astal'))
-    parser.add_argument('--shot-every', type=int, default=300)
+    parser.add_argument('--shot-every', type=int, default=None)
     parser.add_argument('--timeout', type=int, default=300)
     parser.add_argument('--expect-mode', type=int, choices=range(10),
                         help='require the verified 3S mode word at exit (decimal 0 through 9)')
@@ -151,7 +180,7 @@ def main():
     parser.add_argument('--wine-reference', type=Path,
                         help='check only Wine against a completed native report, without repeating native runs')
     args = parser.parse_args()
-    if args.frames <= 0 or args.shot_every <= 0 or args.frames < args.shot_every or args.timeout <= 0:
+    if args.frames <= 0 or (args.shot_every is not None and (args.shot_every <= 0 or args.frames < args.shot_every)) or args.timeout <= 0:
         parser.error('positive frame, screenshot interval and timeout values are required')
     if args.wine and not args.wine_prefix:
         parser.error('--wine-prefix is required with --wine to isolate the test')
@@ -161,10 +190,6 @@ def main():
         args.test_write = parse_test_writes(args.test_write, args.frames)
     except ValueError as error:
         parser.error(str(error))
-    args.out.mkdir(parents=True, exist_ok=True)
-    folder = Path(tempfile.mkdtemp(prefix=f'coverage-{args.movie.stem}-', dir=args.out)).resolve()
-    print(f'Evidence: {folder}', flush=True)
-    results = []
     reference = None
     tasks = [('interpreter', 'interpreter', False), ('blocks', 'blocks', False),
              ('native-1', 'native', False), ('native-2', 'native', False), ('native-3', 'native', False)]
@@ -178,9 +203,19 @@ def main():
             raise RuntimeError('Native reference report does not match the movie, frame count and test writes')
         reference = {'hashes': read_hashes(args.wine_reference.parent / 'interpreter/hashes.txt', args.frames),
                      'pictures': saved['results'][0]['pictures']}
+        if args.shot_every is None:
+            args.shot_every = infer_shot_every(reference['pictures']) or 300
         if args.expect_mode is None:
             args.expect_mode = saved.get('expected_end_mode')
         tasks = [('wine', 'native', True)]
+    if args.shot_every is None:
+        args.shot_every = 300
+    if args.shot_every <= 0 or args.frames < args.shot_every:
+        parser.error('positive frame, screenshot interval and timeout values are required')
+    args.out.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix=f'coverage-{args.movie.stem}-', dir=args.out)).resolve()
+    print(f'Evidence: {folder}', flush=True)
+    results = []
     for name, mode, windows in tasks:
         result = run(args, folder, name, mode, windows)
         if reference:

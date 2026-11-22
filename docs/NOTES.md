@@ -760,6 +760,15 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 | `scenes-play/r42.txt` | 5,400 | `work/astal/coverage-r42-yg6lkiv2/report.json` |
 | `scenes-play/r51.txt` | 5,400 | `work/astal/coverage-r51-c644b9zd/report.json` |
 
+### Harness hardening & final `stage-select.txt` Wine parity (52/52 movies — Milestone 2 done)
+
+- **`tools/check_coverage.py`** & **`tools/test_check_coverage.py`**:
+  - Added `collect_warnings(log)` to capture `sound CPU:`, `CPU: illegal instruction`, `video: RBG0:`, `video: NBG`, `video: sprites (framebuffer rotation)`, and `satrecomp: the CD drive did not get ready` alongside existing CD/video warnings.
+  - Added `infer_shot_every(pictures)` so `--wine-reference` automatically matches the reference report's screenshot interval when `--shot-every` is omitted, and automatically sets `WINEDLLPATH` when `wine` lives next to `x86_64-unix`/`x86_64-windows` (all 16 Python unit tests pass).
+- **`tools/build_windows.sh`**: Updated to reuse prebuilt `work/deps/SDL-windows` and `work/deps/zlib-windows` when `third_party/eval/{SDL,zlib}` are absent; verified `ASTAL_MINGW_ROOT="$PWD/work/deps/mingw/usr" sh tools/build_windows.sh` exits 0 cleanly.
+- **`stage-select.txt` Wine parity**: Passed `--wine-reference` against `/home/buheshma/Development/Astal/work/astal/coverage-stage-select-9h6uq7ma/report.json` (`1,400` frames, `--test-write 637:060DBB82:0004 --expect-mode 4`, `176,906,553` compiled blocks, `0` fallbacks, exact hashes/PNGs; report `work/astal/coverage-stage-select-cgcjmpmw/report.json`). All **52/52** movies in `games/astal/movies/` now pass Linux and Wine parity, completing Milestone 2.
+
+
 
 
 

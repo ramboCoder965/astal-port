@@ -3,7 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_coverage import check_test_writes, compare, parse_test_writes, read_hashes, read_stats
+from check_coverage import (check_test_writes, collect_warnings, compare, infer_shot_every,
+                            parse_test_writes, read_hashes, read_stats)
 
 
 def statistics(recompiled=100, interpreted=0, single=0, lifted=0):
@@ -67,6 +68,24 @@ class CoverageChecks(unittest.TestCase):
         for change in ({'hashes': ['1 fedcba9876543210']}, {'pictures': {'frame.png': [320, 224, 'bbb']}}):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 compare(baseline, dict(baseline, name='changed', **change))
+
+    def test_collect_warnings_captures_runtime_and_cpu_messages(self):
+        log = '\n'.join([
+            'video: 3600 frames, the VDP1 drew 3318 times',
+            'CD drive: unknown command 0x99',
+            'video: composition (colour calculation): 10 lines drawn without something they ask for',
+            'video: RBG0: 5 lines drawn without something they ask for',
+            'video: NBG0: 3 lines drawn without something they ask for',
+            'sound CPU: instruction 4E75 is not one this interpreter runs',
+            'master CPU: illegal instruction 0000 at 060B0000',
+            'satrecomp: the CD drive did not get ready',
+        ])
+        self.assertEqual(len(collect_warnings(log)), 7)
+
+    def test_infer_shot_every_reads_first_frame_number(self):
+        self.assertEqual(infer_shot_every({'frame-001200.png': [], 'frame-000600.png': []}), 600)
+        self.assertEqual(infer_shot_every({'frame-000400.png': []}), 400)
+        self.assertIsNone(infer_shot_every({}))
 
 
 if __name__ == '__main__':
