@@ -19,6 +19,16 @@ The sole supported release is **Astal (USA) (3S)**, per the owner. Other disc su
 7. **Verify, don't trust.** Addresses, file names and toolkit features quoted in `PLAN.md` come from public write-ups and READMEs that were not checked against these disc images. Confirm each one before building on it and record the result in `docs/NOTES.md`.
 8. **Licences.** The toolkit chosen in milestone 1 sets the port's licence (satrecomp is GPL-3.0-only). Keep `THIRD_PARTY_NOTICES.md` current. Copy no code from emulators whose licence conflicts with it.
 
+## Existing independent SCSP components
+
+- Repository: https://github.com/ramboCoder965/saturn-scsp — **PRIVATE; must remain private**. Local checkout: `/home/buheshma/Development/scsp-independent/`. Do not change its visibility or publish/vendor its source, reference vectors, probes or captures into Astal commits, public CI logs or release artifacts.
+- Reuse the existing attack envelope, slot voice and bounded DELAY DSP effect when an Astal requirement calls for them; do not independently duplicate that functionality unnecessarily. Read the library's `README.md`, `docs/COMPONENTS.md` and `docs/PROVENANCE.md` before using it.
+- Keep working toolkit audio in place. The library is optional: do not block Astal milestones, builds or tests on its availability, pending research or integration. Investigate an observed Astal audio failure first; adopt only the components needed to address a demonstrated gap, with game-specific adapters and sound-driver policy kept in Astal.
+- PR #1 (`scsp-consolidation`) was verified merged into `main` at `a85d5a4f938c0fbc309d886e5d428b313f28064e`. This is a reviewed candidate, **not an installed Astal dependency**. Recheck merge status and the intended revision before selecting or changing a dependency; pin an exact reviewed commit rather than following a moving branch.
+- Claude's consolidation report: attack 54/54 reference vectors; slot-voice tests passing with 13 historical mismatches retained; four DELAY suites and the combined consumer/integration test passing; all seven CTest targets and ASan/UBSan checks passing; Windows cross-build without warnings. These results were reported, not rerun by the Astal agent. Some historical reference probes were not rerun during consolidation, and a Windows compile is not a Windows runtime test.
+- This is not a complete SCSP emulator or general DSP. Attack does not supply decay/release; slot voice requires caller-supplied envelope attenuation; DELAY supports only its measured program profile. Reference observations are not hardware acceptance, and vector redistribution rights are uncleared. Preserve these limits and provenance when evaluating reuse.
+- For any actual integration, document the motivating failure and selected revision in `docs/NOTES.md`, update component notices, and verify the affected behavior with headless, muted Linux/Wine runs, deterministic hashes and file-only audio comparisons. Passing the component suites does not establish Astal audio correctness. Continue unrelated Astal work while any audio-specific question remains open.
+
 ## How to work
 
 - All emulator, Wine and native test runs must be headless and muted so they do not interrupt the owner. Audio checks may write dumps only.

@@ -11,3 +11,9 @@ Development dependencies also include a pinned zlib v1.3.1 checkout (zlib licenc
 The owner-supplied Astal disc images, their archives, and extracted game material remain excluded from version control under `versions/` and `work/`. Astal and its assets belong to their respective rights holders.
 
 The locally supplied SHIRO article and saved web assets are reference material only and excluded from version control. No artwork from them is included in project source.
+
+## Optional private SCSP components — not integrated
+
+The owner's private `ramboCoder965/saturn-scsp` repository contains independently developed attack-envelope, slot-voice and bounded DELAY components. Its own software/documentation and the component notices are MIT-licensed according to its LICENSE and provenance records; the owner's explicit privacy instruction still forbids this agent from publishing the private repository or its reference material. Reference vectors have uncleared redistribution rights and are not covered by the software licence.
+
+PR #1 is merged at `a85d5a4f938c0fbc309d886e5d428b313f28064e`, matching the reviewed local checkout. Astal has not imported, linked, vendored or installed this library; the revision is a candidate for evidence-driven reuse only. Preserve repository privacy, retain working toolkit audio by default, and review provenance/component notices before any integration. See AGENTS.md and docs/NOTES.md for the reported validation and its limits.

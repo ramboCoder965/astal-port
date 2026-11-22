@@ -487,3 +487,33 @@ Reproduce recording with `make record FRAMES=3600 ARGS='--movie games/astal/movi
 The owner now requires **lossless PNG only** for generated images. All capture paths already write PNG; no generated BMP captures were found. The rule is recorded in AGENTS.md. If a future backend produces BMP, convert and verify decoded pixels before deleting that generated BMP, leaving source media/dependency assets untouched.
 
 The longer probe's Wine run also passes: all 3,600 hashes and 12 PNG samples match the interpreter/Linux report, **430,932,282 compiled blocks, zero fallbacks**, and a clear code-write audit (`work/astal/coverage-gameplay-probe-ilhb7pw5/report.json`). A further scripted pixel check finds that all **seven** gameplay-probe samples from frames 1800 through 3600 are identical to each other. The mode and R11 load are verified, but visible movement/ongoing stage simulation has **not** been demonstrated; investigate this apparent post-load stall before calling the first stage playable. Its cause is not yet established.
+
+## 2026-11-21 — Existing private SCSP library: development policy
+
+The owner identified `https://github.com/ramboCoder965/saturn-scsp` and the local checkout `/home/buheshma/Development/scsp-independent/` as the existing independently developed SCSP library. It is **private and must remain private**. This task updates Astal's instructions only; it does not select/install a dependency, change repository visibility, publish anything, or alter toolkit audio.
+
+### Verified repository state
+
+Read-only GitHub connector checks confirm repository visibility **private** and [PR #1](https://github.com/ramboCoder965/saturn-scsp/pull/1) **merged** into main at `a85d5a4f938c0fbc309d886e5d428b313f28064e` (merged_at `2026-11-22T03:24:56Z`, still November 21 in the project timezone). The PR head was scsp-consolidation at `5935e378798c850b867670e4302bdf1c4f96c4b8`. The clean local checkout is on main at the merge commit. Its README, docs/COMPONENTS.md, docs/PROVENANCE.md and CMakeLists.txt were inspected read-only. The merged main commit is the reviewed **candidate** for future reuse; no Astal dependency pin was added. Recheck current merge/revision state before any eventual selection or update.
+
+### Consolidation validation reported by Claude, not rerun here
+
+| Component/check | Reported consolidation result | Qualification |
+|---|---|---|
+| Attack envelope | 54/54 reference vectors, zero sample mismatches | Emulator observations, not hardware measurements; vector redistribution rights uncleared |
+| Slot voice | Existing state-contract tests pass | 13 historical archive mismatches remain; older reference probes were not rerun |
+| DELAY | Four suites pass: arithmetic, parameters, resource, executor | Bounded measured DELAY program profile, not a general DSP; historical reference streams were not rerun |
+| Combined consumer/integration | Pass | Public headers/namespaced targets work together; not an Astal integration test |
+| CTest | All seven targets pass | Reported on consolidation; attack-vector test is omitted when private vectors are absent |
+| ASan and UBSan | All seven checks pass | Reported consolidation run, not rerun during this documentation task |
+| MinGW-w64 | Cross-build compiles without warnings | Compile validation only, not execution on Windows |
+
+The PR records historical slot-voice acceptance at 48/48 unseen probes and 246/259 archive comparisons, and historical DELAY validation at 229 streams with zero failures. These historical figures are not fresh consolidation results. They must not be promoted to claims of full SCSP or physical-hardware correctness.
+
+### Reuse policy and scope
+
+AGENTS.md now directs agents to consult this library before duplicating attack-envelope, slot-voice or DELAY functionality, while retaining working toolkit audio unless a demonstrated Astal requirement justifies replacing a specific part. PLAN.md repeats that policy in the decisions and milestone 3 audio work; neither integration, library access nor new SCSP research is a prerequisite for other Astal work. The current post-load stall has not been diagnosed as an SCSP problem and this update does not change that.
+
+The inspected C++17 library exposes `saturn_scsp::attack_envelope`, `saturn_scsp::slot_voice`, `saturn_scsp::delay` and umbrella `saturn_scsp::scsp`. These target names describe an available interface, not a new Astal build dependency. Decay/release and a general DSP are absent; slot voice takes caller-supplied envelope attenuation, and the DELAY executor rejects unsupported profiles. Keep Astal's driver, register/RAM policy and adapters in Astal. Any eventual integration needs its motivating failure, exact reviewed revision, provenance/notices, affected component checks and headless/muted Linux/Wine determinism plus file-only audio comparisons recorded separately.
+
+The software's MIT notices do not override the owner's instruction to keep the repository and its contents private. No library source, test vectors, probes or captures were copied into Astal. THIRD_PARTY_NOTICES.md records the library as **optional and not integrated**. Existing milestone statuses and acceptance checks are unchanged. Verification for this task consists of repository/PR metadata, local commit/clean-tree inspection, documentation consistency and git diff checks; no component, sanitizer, cross-build or Astal runtime tests were rerun for these prose-only edits.

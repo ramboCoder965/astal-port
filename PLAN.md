@@ -11,6 +11,7 @@ Read `AGENTS.md` first. This file is the work order. Each milestone ends with ac
 | Language | C++20, CMake + Ninja, Python 3 for tools | What the toolkits use. |
 | Graphics API | SDL 3 GPU API: **Direct3D 12 on Windows, Vulkan on Linux** | See "Direct3D 11" below. |
 | Windowing, input, audio | SDL 3 | Gamepad hotplug and DualShock 4 / DualSense / Xbox support come built in. |
+| Independent SCSP reuse | Existing **private** `ramboCoder965/saturn-scsp` components are available if a concrete Astal audio gap needs them; retain working toolkit audio by default | Attack envelope, slot voice and bounded DELAY are already independently developed. Reuse avoids duplication; neither integration nor new SCSP research is a milestone prerequisite. See AGENTS.md and docs/NOTES.md for scope, provenance and the reviewed merged revision. |
 | Supported disc | **Astal (USA) (3S) only**, per owner direction | 1S, 2S and the unlabelled MDF are research references and require no support. |
 
 ### Direct3D 11
@@ -66,6 +67,7 @@ The owner asked for Direct3D 11 and also for a native Linux build. Direct3D 11 d
 
 1. For each movie, capture reference frames and audio from an accurate emulator (Mednafen's Saturn core or Ymir) at fixed frame numbers.
 2. Script a pixel diff (`tools/pngdiff`) and an audio comparison. Fix runtime gaps in order: VDP2 layers and priorities, VDP1 sprites (scaling, distortion, Gouraud, half-transparency, mesh), colour calculation and fades, line scroll and windows, then sound (SCSP voices, envelopes, DSP effects, CD-DA timing), then video cutscenes.
+   For demonstrated audio gaps, assess the existing private SCSP components before duplicating attack, slot-voice or DELAY work. Keep working toolkit audio unless evidence justifies replacing a specific part; the independent library is incomplete and must not block other development. Follow AGENTS.md's privacy, revision-selection and validation rules.
 3. Backup RAM: saves load and store in the console's format in a per-user folder.
 4. Add a list of human checks: full playthrough, sound balance, cutscene sync.
 
