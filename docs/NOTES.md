@@ -802,6 +802,16 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - `tools/pngdiff.py` comparing pre- vs post-patch `gameplay-probe` frames confirms non-CC frames (`frame-001800.png`: `0/71,680` diff pixels) are bit-identical while active `R11.BIN` gameplay frames render blended pixels (`frame-002400.png`: `2,193` px, `frame-003000.png`: `5,621` px, `frame-003600.png`: `5,086` px).
 - Note: `hash_log` includes the rendered framebuffer hash, so the saved Wine `--wine-reference` reports from before this patch will need a Linux+Wine refresh at the next Windows checkpoint; GPU-backend (`video/gpu.cpp`) colour calculation and exact Mednafen frame-locked visual verification remain open.
 
+### Post-VDP2-CC Windows/Wine parity, deterministic audio dump, and backup RAM audit
+
+- **Windows cross-build & Wine parity**: Rebuilt `build/astal-windows/astal.exe` (177 MB) via `ASTAL_MINGW_ROOT="$PWD/work/deps/mingw/usr" sh tools/build_windows.sh` with `satrecomp-vdp2-color-calc.patch` applied. Wine `--wine-reference` checks pass on all three post-CC Linux references with zero fallbacks and exact Linux/Wine pixel & hash parity:
+  - `boot.txt` (900f): `work/astal/coverage-boot-i0xskud_/report.json`
+  - `options-probe.txt` (3,600f, `--expect-mode 8`): `work/astal/coverage-options-probe-ttn0oakq/report.json`
+  - `gameplay-probe.txt` (3,600f): `work/astal/coverage-gameplay-probe-xb90wkc3/report.json`
+- **Audio determinism (`SATRECOMP_AUDIO_DUMP` + `tools/audiodiff.py`)**: Two independent headless, muted runs of `gameplay-probe.txt` (`3,600` frames, `work/astal/m3-audio-det-1/audio.pcm` vs `work/astal/m3-audio-det-2/audio.pcm`) match bit-for-bit (`2,656,325` frames / `60.2341s`, `rms=0.044526`, `peak=0.495605`, `first_nz=240056`, `max_delta=0`, `rms_diff=0.0`, `corr=1.0`). `options-probe.txt` audio dump (`work/astal/m3-audio-options/audio.pcm`) also produces `2,656,325` frames (`rms=0.032649`, `peak=0.618103`, `first_nz=240056`).
+- **Backup RAM audit (`third_party/eval/satrecomp/port/main.cpp`)**: `backup.bin` is a standard 32,768-byte Saturn `"BackUpRam Format"` image (`satrecomp::hle::OpenBackup` at `main.cpp:590`). Note for Milestone 3/8: when `--backup` is omitted, `main.cpp:579-590` currently creates a temporary `satrecomp-backup-<pid>.bin` in `temp_directory_path()` and deletes it at exit (`main.cpp:1349`); a persistent per-user default path (`SDL_GetPrefPath`) is not yet wired when `--backup` is omitted.
+
+
 
 
 
