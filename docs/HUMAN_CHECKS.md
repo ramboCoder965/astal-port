@@ -40,6 +40,14 @@ The test-only mode-04 route exposes the game's existing selector. All 25 choices
 - Five recorded choices return to mode 08 by frame 3600. Their return timing is an observation, not an approved behavior or a claim that a stage was completed.
 - These are coverage probes that intentionally change the mode word before frame 637. Normal boot remains a separate baseline. All captures are saved lossless PNGs; no emulator or audio needs to run for inspection.
 
+## Milestone 2 — Intro/system overlays and attract cycle samples
+
+New Linux-verified coverage runs exercise `LOG.BIN` (mode 01), `BPT.BIN` (mode 03), `CPT.BIN` (mode 05 state 0D), mode 07 auto demo, the natural attract cycle (`attract-cycle.txt`, no test writes), and extended R11 inputs (`gameplay-extended.txt`, no test writes). All captures are saved lossless PNGs; no emulator or audio needs to run.
+
+- `work/astal/coverage-attract-cycle-kjekciwu/native-1/`: inspect `frame-001200.png` (normal title), `frame-001800.png` (mode 09 logo), `frame-003000.png` (`BPT.BIN` anime intro), and `frame-006600.png` (mode 07 auto demo).
+- `work/astal/coverage-mode03-bpt-zzgvt9_f/native-1/` (`BPT.BIN`) and `work/astal/coverage-mode05-cpt-_qzwivh7/native-1/` (`CPT.BIN`): inspect the sampled frames to confirm whether Cinepak/overlay playback is visually recognizable and note any colour/layer/sync defects.
+- `work/astal/coverage-gameplay-extended-z1ny1o4e/native-1/`: inspect `frame-002400.png` through `frame-005400.png` to confirm whether extended R11 movement/actions and pause behave visually as expected.
+
 ## Later checks
 
 An interpreter boot build exists; gameplay and full sound correctness are not yet established. Screen, sound, controller and real-Windows checks will receive exact commands and expected behavior when their milestone builds exist.

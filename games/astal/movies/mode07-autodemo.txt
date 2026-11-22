@@ -1,0 +1,5 @@
+# Coverage only: pair with --test-write 637:060DBB82:0007.
+# Enters mode 07 (auto demo, R11.BIN) directly and runs through its natural return to mode 08.
+0 0000 0000
+600 0800 0000
+604 0000 0000

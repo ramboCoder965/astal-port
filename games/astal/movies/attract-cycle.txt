@@ -1,0 +1,8 @@
+# Natural attract cycle without test writes: skip opening (mode 02) to normal title (mode 08),
+# idle through soft-reset logo (mode 09) and anime intro (mode 03, BPT.BIN), skip back to title,
+# then idle into auto demo (mode 07, R11.BIN).
+0 0000 0000
+600 0800 0000
+604 0000 0000
+3400 0800 0000
+3404 0000 0000

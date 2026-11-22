@@ -1,0 +1,5 @@
+# Coverage only: pair with --test-write 637:060DBB82:0005 --test-write 637:060DBB84:000D --test-write 637:060DBB86:0000.
+# Enters mode 05 state 0D (CPT.BIN overlay) directly after skipping mode 02.
+0 0000 0000
+600 0800 0000
+604 0000 0000

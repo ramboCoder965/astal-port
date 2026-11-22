@@ -612,3 +612,47 @@ The already-running 25-scene Wine batch has now completed successfully: the firs
 ### Windows validation cadence
 
 The owner questioned the time spent on Windows verification. Full cross-builds and the entire Wine movie matrix were being run too frequently while coverage was still growing; this added turnaround without unlocking the next Linux investigation. AGENTS.md and PLAN.md now make Linux the routine development loop, with checkpoint Windows cross-builds/small silent smoke tests and targeted tests for platform-specific changes. Full cross-platform movie parity remains a milestone acceptance requirement and is also appropriate when investigating a demonstrated platform/parity issue. Do not repeat the full Wine matrix for each new discovery.
+
+## 2026-11-21 — Intro/system overlays, attract cycle, and extended R11 coverage (Linux)
+
+### Verified 10-mode dispatch and overlay loaders (`A0SYS.BIN`, 3S)
+
+Disassembly of `A0SYS.BIN` around `060b096c` (`braf` dispatch table for modes `00` through `09`) and `060b16c4` (mode `05` handler) confirms the resident mode handlers and dynamic overlays loaded at `06002000`:
+
+- Mode `00` (`060b0060`): initial boot / loading.
+- Mode `01` (`060b0070`): loads `LOG.BIN` (alternate Sega logo), then transitions to mode `03` (`BPT.BIN`).
+- Mode `02` (`060b024c`): loads `APT.BIN` (opening animation). An unpressed 9,000-frame probe (`work/astal/probe-intro/`) stays in mode `02` with `APT.BIN` resident and five distinct nonblack PNG samples, executing 1,284,070,868 compiled blocks with zero fallbacks.
+- Mode `03` (`060b02f0`): loads `BPT.BIN` (anime intro video) and sets next-attract word `060dbbc8` to `0007` when returning to mode `08`.
+- Mode `04` (`060b0392`): loads `TIT.BIN` (unused alternate title screen / stage selector).
+- Mode `05` (`060b05e0` -> `060b16c4`): normal gameplay; state `0x0d` (`060b2320`) loads `CPT.BIN`.
+- Mode `06` (`060b05ea`): selected-scene route from `TIT.BIN`.
+- Mode `07` (`060b076c`): auto demo (loads `R11.BIN` and runs scripted gameplay before returning to mode `08`).
+- Mode `08` (`060b045c`): normal title screen; idling cycles through mode `09` into mode `03` (`BPT.BIN`), and after returning to mode `08` cycles through mode `09` into mode `07` (auto demo).
+- Mode `09` (`060b0108`): soft-reset / attract-cycle Sega logo.
+
+These verified resident addresses are named in `games/astal/src/addresses.h` (addresses and descriptive names only, no game bytes).
+
+### SCU DSP static scan (3S `.BIN` files)
+
+A static 32-bit literal scan across all `.BIN` files extracted from `Astal (USA) (3S)` (`work/disc/3S/*.BIN`) found **zero** references to SCU DSP register addresses (`05fe0080`–`05fe008c` / `25fe0080`–`25fe008c`). The only SCU base literals (`05fe0000` / `25fe0000` in `A0SYS.BIN` and `SUBTITLE.BIN`) belong to Sega's SBL SCU DMA library (`060e7900`–`060e7d60`, referencing `25fe0000`/`25fe0004`/`25fe0008`). This is a static literal scan, not a runtime proof against dynamically computed offsets, so SCU DSP non-use remains a strong observation rather than a closed hardware audit.
+
+### Expanded block database and Linux parity suites
+
+Added `tools/union_blocks.py` (with unit tests in `tools/test_union_blocks.py`) to union isolated recording databases strictly by `(address, exact code bytes)` while preserving distinct versions at shared addresses. All 14 Python unit tests pass.
+
+Unioning the handoff database (`69,342` records, `work/astal/blocks-handoff-2026-11-21.txt`, preserved untouched) with the isolated recordings (`probe-intro`, `probe-mode01`, `probe-mode03`, `probe-cpt`, `probe-mode07`, `probe-mode09`, `probe-title-idle`, `probe-attract`, `probe-options`, `probe-r11-play`) yields **73,219 records (+3,877 new) at 53,740 addresses**, with **14,208 addresses carrying multiple distinct code versions** (`work/astal/blocks.txt`, SHA-256 `582a642a7b01d94eaf53e9e56e0bb92117cf315bb93e8afc74b678b510468bee`). Conservative generation (`--max-function-blocks 1`) emits **984,804 instructions** across 184 files, zero fused functions and zero skipped blocks. The expanded Linux binary links cleanly.
+
+All seven newly added movies plus a `gameplay-probe.txt` regression pass full Linux `tools/check_coverage.py` suites (interpreter control, block-only control, and three native replays each; 40 runs / 147,000 frames total) with **zero interpreter fallbacks, zero single-stepped instructions, zero lifted routines**, exact per-frame hash and decoded PNG matches, clear code-write audits, and no unknown-CD-command warnings:
+
+| Movie | Frames | Test writes | End mode | Compiled blocks / native run | Hash-log SHA-256 | Linux report |
+|---|---:|---|---:|---:|---|---|
+| `attract-cycle.txt` | 6,600 | none | `07` | 803,805,518 | `4ba93292e631a490050a74b1f5933b11c28b82da324c3af6b2daa941d1bf0e84` | `work/astal/coverage-attract-cycle-kjekciwu/report.json` |
+| `options-probe.txt` | 2,400 | none | `09` | 286,200,166 | `361f0a3ffa1125bdb5a0a253534f95e17d39b45b091b111c916cfd7724e9a3c3` | `work/astal/coverage-options-probe-ey4ggv09/report.json` |
+| `gameplay-extended.txt` | 5,400 | none | `05` | 660,889,059 | `31f7ce9cd83f481e750265729d0fb1c87876a89bf16ed0661326130527e77bd1` | `work/astal/coverage-gameplay-extended-z1ny1o4e/report.json` |
+| `gameplay-probe.txt` (regression) | 3,600 | none | `05` | 438,657,151 | `774b815c66220b85b3c7708f0b455cd7bcf10e5321834d24bed651297261aa23` | `work/astal/coverage-gameplay-probe-ka4yw1kh/report.json` |
+| `mode01-logo.txt` | 1,800 | `637:060DBB82:0001` | `03` | 229,037,162 | `05258fae70b0abf0170af2104651506589e949569fe9da3df4fa163a0e68813a` | `work/astal/coverage-mode01-logo-067r5fxr/report.json` |
+| `mode03-bpt.txt` | 3,600 | `637:060DBB82:0003` | `03` | 509,578,774 | `a84087177ff69fae950b0c28cf2467bdf80843f6adcee90200bc2ac453c92b9d` | `work/astal/coverage-mode03-bpt-zzgvt9_f/report.json` |
+| `mode05-cpt.txt` | 2,400 | `637:060DBB82:0005,637:060DBB84:000D,637:060DBB86:0000` | `05` | 335,940,649 | `2c5300bba578040fcaf728176f0cf70b62fb7f0bfb2a460aa9418dbb34408ec2` | `work/astal/coverage-mode05-cpt-_qzwivh7/report.json` |
+| `mode07-autodemo.txt` | 3,600 | `637:060DBB82:0007` | `08` | 438,729,228 | `bf2d1ac1d28c91a01025ec42bb7f64345908b2d738a8d7aa3c1da45a9df670f8` | `work/astal/coverage-mode07-autodemo-j4845vt2/report.json` |
+
+`gameplay-probe.txt` retains the exact pre-expansion hash-log SHA-256 (`774b815c66220b85b3c7708f0b455cd7bcf10e5321834d24bed651297261aa23`). Overlay loading (`LOG.BIN`, `APT.BIN`, `BPT.BIN`, `CPT.BIN`, `R11.BIN`) was verified in RAM traces using three unique 64-byte spans per overlay. VDP2 colour-calculation composition warnings remain across these runs. Windows cross-build and Wine checks for these newly added movies are deferred per the Linux-first cadence. Full-stage playthroughs, extended post-load inputs on the remaining 24 selector scenes, and reference visual/audio correctness remain open.
