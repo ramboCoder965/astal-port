@@ -831,6 +831,18 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - Added `tools/verify_disc.py` (`tools/test_verify_disc.py`) to validate `.cue` track SHA-256 hashes against canonical **Astal (USA) (3S)** (distinguishing 3S from 1S/2S via Track 2). Verified live on `versions/Astal (USA) (3S)/Astal (USA) (3S).cue` (`OK`).
 - Added `tools/package_check.py` (`tools/test_package_check.py`) to scan directories and `.zip`/`.tar.*` archives for disc file hashes, Saturn headers/BIOS images, `.cue`/`.bmp` files, and generated `blocks*.cpp`/`blocks.txt`. Verified live on `docs/` and `games/` against `work/disc/3S` (`CLEAN`). All **28/28** Python unit tests pass.
 
+### Milestone 8 Extras (`games/astal/src/astal_game.cpp`) & GPU Shader Compiler Check
+
+- Implemented `satrecomp::RegisterGame()` in `games/astal/src/astal_game.cpp` registering 5 opt-in `"Extras"` features (all `flags = 0`, default OFF, save-state serialized via `OnState`):
+  - `alt_title`: switches `kModeWord` `08 -> 04` (`TIT.BIN`) on entry to mode `08`.
+  - `vhs_logo`: switches `kModeWord` `00 -> 02 -> 01` (`LOG.BIN`) once at boot.
+  - `debug_display`: sets `kDebugDisplayWord` (`0x060dbb9e`) to `1` when enabled (`0` when turned off).
+  - `unlock_stage_select`: sets `kSecretModeFlag` (`0x060dbbd0`) and `kStageSelectUnlockedFlag` (`0x060dbcb8`) to `1` in mode `08`.
+  - `jp_difficulty`: raises `kMaxHpByte`/`kCurrentHpByte` (`3 -> 5`) and keeps `kContinuesUsedLong` at `0` in modes `05`/`06`.
+- Verified Linux (`build/astal-dev/astal`) and MinGW-w64 Windows (`build/astal-windows/astal.exe`) builds, `--list-features` on both platforms, and bit-exact all-off determinism on `boot.txt` (`900`f, `hash_log_sha256=60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, `work/astal/coverage-boot-ys279l69/report.json`) + Wine `--wine-reference` (`work/astal/coverage-boot-ct7hlxlh/report.json`) and `gameplay-probe.txt` (`3,600`f, `hash_log_sha256=0863fb587211cb87a0e9cf938b03409c772b8d8973c3ef0d827788ab623ca0ac`, `work/astal/coverage-gameplay-probe-wu3trdpl/report.json`).
+- Verified each of the 5 features individually ON via headless `--dump-ram`: `vhs_logo` (`mode=0001` @400f/600f), `alt_title` (`mode=0004` @1050f), `debug_display` (`dbg=0001` @400f), `unlock_stage_select` (`secret=1, stage_select=1` @1050f), and `jp_difficulty` (`cur_hp=5, max_hp=5, continues=0` @3600f).
+- Checked `which glslangValidator spirv-cross`: neither tool is installed in this environment, so GPU-backend shader (`video/shaders.inc`) regeneration for VDP2 colour calculation is deferred.
+
 
 
 

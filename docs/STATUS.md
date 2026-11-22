@@ -10,6 +10,6 @@ Owner requested a pause/save on 2026-11-21. The current session has stopped; rep
 - 5 — blocked: requires milestone 4 acceptance.
 - 6 — blocked: requires milestone 5 acceptance.
 - 7 — blocked: requires milestone 6 acceptance.
-- 8 — blocked: requires milestone 7 acceptance.
+- 8 — in progress (blocked on milestone 7 acceptance for final sign-off): `games/astal/src/astal_game.cpp` implements all 5 opt-in `"Extras"` (`alt_title`, `vhs_logo`, `debug_display`, `unlock_stage_select`, `jp_difficulty`, all OFF by default), verified on Linux and Windows/Wine (`--list-features`, all-off determinism, and per-feature RAM verification).
 - 9 — blocked: optional, requires explicit owner request after the working port.
 - 10 — blocked: requires preceding required milestone acceptance.
