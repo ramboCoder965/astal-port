@@ -11,7 +11,7 @@ Read `AGENTS.md` first. This file is the work order. Each milestone ends with ac
 | Language | C++20, CMake + Ninja, Python 3 for tools | What the toolkits use. |
 | Graphics API | SDL 3 GPU API: **Direct3D 12 on Windows, Vulkan on Linux** | See "Direct3D 11" below. |
 | Windowing, input, audio | SDL 3 | Gamepad hotplug and DualShock 4 / DualSense / Xbox support come built in. |
-| Canonical disc | Chosen in milestone 0 from the three USA pressings | They may be byte-identical in the data track. |
+| Supported disc | **Astal (USA) (3S) only**, per owner direction | 1S, 2S and the unlabelled MDF are research references and require no support. |
 
 ### Direct3D 11
 
@@ -122,7 +122,7 @@ Goal: a wider view of the same world at the same pixel scale (for 16:9 about 398
 
 ## Milestone 8 — Frontend, options and restored content
 
-1. First-run flow: ask for the disc image, verify it by hash against the versions surveyed in milestone 0, accept any supported pressing, give a clear message for anything else.
+1. First-run flow: ask for the disc image, verify both track hashes against Astal (USA) (3S) from milestone 0, accept only that release, and give a clear message for anything else. Product/version fields alone cannot distinguish 1S/2S/3S because their data tracks match.
 2. Overlay menu (toolkit frontend, or Dear ImGui if it has none): video, frame rate, widescreen, audio volumes, controls, extras. Settings in a plain config file in the per-user folder.
 3. **Extras, all off by default.** Re-locate each address in the canonical version first; the article's addresses may be for a different pressing.
    - Unused alternate title screen (mode 04) selectable as the title screen, with its full stage select (rounds, bosses, cutscenes) and extended sound test.

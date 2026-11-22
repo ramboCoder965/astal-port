@@ -6,6 +6,8 @@ Standing rules for any coding agent working in this repository. Read `PLAN.md` n
 
 A native Windows and Linux port of **Astal** (Sega Saturn, USA release) made by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a runtime that stands in for the Saturn's hardware. It is not an emulator wrapper and not a hand rewrite of the game.
 
+The sole supported release is **Astal (USA) (3S)**, per the owner. Other disc survey results are historical research only.
+
 ## Hard rules
 
 1. **No game data in git.** `versions/` (the disc images), anything extracted from them, the BIOS, and any generated C++ that embeds game code or data stay untracked. Add them to `.gitignore` before the first commit. The port loads the player's own disc image at run time.
@@ -19,6 +21,7 @@ A native Windows and Linux port of **Astal** (Sega Saturn, USA release) made by 
 
 ## How to work
 
+- All emulator, Wine and native test runs must be headless and muted so they do not interrupt the owner. Audio checks may write dumps only.
 - You cannot see the screen. Check your work with headless runs, per-frame hashes, PNG frame dumps compared by script, and audio dumps. When a result needs human eyes or hands, stop and add an entry to `docs/HUMAN_CHECKS.md` (what to run, what to look for), then continue with work that does not depend on it.
 - Keep a running log in `docs/NOTES.md`: what you learned about the game (memory map, file formats, addresses per disc version), dead ends, and open questions.
 - Keep `docs/STATUS.md` current: one line per milestone with done / in progress / blocked and the reason.
