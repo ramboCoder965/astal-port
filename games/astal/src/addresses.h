@@ -58,4 +58,62 @@ inline constexpr std::uint32_t kSelectedSceneIndex = 0x06008a5c;
 inline constexpr std::uint32_t kVideoSyncRequested = 0x060f5afc;
 inline constexpr std::uint32_t kVideoSyncBusy = 0x060f5b00;
 
+// Pad read & controller state RAM (A0SYS.BIN).
+inline constexpr std::uint32_t kPadRead = 0x060b804c; // Calls SBL PER_GetPer (0x060dfd98) and repeat helper (0x060b835a)
+inline constexpr std::uint32_t kPerGetPer = 0x060dfd98;
+inline constexpr std::uint32_t kPadRepeatHelper = 0x060b835a;
+inline constexpr std::uint32_t kPad1RemappedHeld = 0x060cf588;
+inline constexpr std::uint32_t kPad1RemappedEdge = 0x060cf58a;
+inline constexpr std::uint32_t kPad1RawHeld = 0x060cf58c;
+inline constexpr std::uint32_t kPad1RawEdge = 0x060cf58e;
+inline constexpr std::uint32_t kPad2RemappedHeld = 0x060cf594;
+inline constexpr std::uint32_t kPad2RemappedEdge = 0x060cf596;
+inline constexpr std::uint32_t kPad2RawHeld = 0x060cf598;
+inline constexpr std::uint32_t kPad2RawEdge = 0x060cf59a;
+
+// File load (SBL GFS primitives and stage asset loader in A0SYS.BIN).
+inline constexpr std::uint32_t kGfsNameToId = 0x060e8008;
+inline constexpr std::uint32_t kGfsOpen = 0x060e80b8;
+inline constexpr std::uint32_t kGfsClose = 0x060e8148;
+inline constexpr std::uint32_t kGfsGetFileSize = 0x060e82dc;
+inline constexpr std::uint32_t kGfsLoad = 0x060e83aa;
+inline constexpr std::uint32_t kGfsFread = 0x060e8454;
+inline constexpr std::uint32_t kStageAssetLoader = 0x060b1288; // Uses stage table 0x060c2830 and STM helper 0x060b14b8
+
+// Sound command queue & SCSP submission (A0SYS.BIN).
+inline constexpr std::uint32_t kSoundQueueBuffer = 0x060dba7c; // 8-slot ring buffer
+inline constexpr std::uint32_t kSoundQueueEnqueue = 0x060b91c0;
+inline constexpr std::uint32_t kSoundQueueFlush = 0x060b92d0; // Flushes to SCSP RAM 0x25a00700; reads status 0x25a00780
+inline constexpr std::uint32_t kSoundDirectCommand = 0x060b997c;
+
+// Scroll setup (VDP2 SBL helpers and game wrappers in A0SYS.BIN).
+inline constexpr std::uint32_t kSclVdp2Init = 0x060e19bc;
+inline constexpr std::uint32_t kSclOpen = 0x060e30f8;
+inline constexpr std::uint32_t kSclClose = 0x060e310c;
+inline constexpr std::uint32_t kSclSetPosition = 0x060e3128;
+inline constexpr std::uint32_t kVdp2SetRamCtl = 0x060bdeaa;
+inline constexpr std::uint32_t kVdp2DisplayEnable = 0x060bdee0;
+inline constexpr std::uint32_t kVdp2DisplayBlank = 0x060bdf2c;
+inline constexpr std::uint32_t kVdp2ResetScroll = 0x060bdf5c;
+
+// Sprite list build (VDP1 SBL SPR_2* and DMA upload helpers in A0SYS.BIN).
+inline constexpr std::uint32_t kSpr2Initial = 0x060e0dd8;
+inline constexpr std::uint32_t kSpr2SetChar = 0x060e0e74;
+inline constexpr std::uint32_t kSpr2OpenCommand = 0x060e0ffa;
+inline constexpr std::uint32_t kSpr2SetSprite = 0x060e1110;
+inline constexpr std::uint32_t kVdp1DmaUpload = 0x060bad60;
+
+// Object pool & update loop (A0SYS.BIN; 255 slots x 128 bytes).
+inline constexpr std::uint32_t kObjectPoolBase = 0x060c74f4;
+inline constexpr std::uint32_t kObjectUpdateLoop = 0x060baf08;
+inline constexpr std::uint32_t kObjectPoolInit = 0x060baf70;
+inline constexpr std::uint32_t kObjectAlloc = 0x060bafb8;
+
+// Options / Secret Mode / Stage Select flags in resident RAM.
+inline constexpr std::uint32_t kSecretModeFlag = 0x060dbbd0; // Set to 1 on Options exit after P2 Secret Mode code
+inline constexpr std::uint32_t kStereoModeWord = 0x060dbbd4;
+inline constexpr std::uint32_t kDifficultyWord = 0x060dbbe0;
+inline constexpr std::uint32_t kLivesSettingWord = 0x060dbbe4;
+inline constexpr std::uint32_t kStageSelectUnlockedFlag = 0x060dbcb8; // Set to 1 on Title Menu after P1 Stage Select code
+
 } // namespace astal
