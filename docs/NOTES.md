@@ -911,6 +911,22 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - P1/P2 keyboard bindings remain active alongside connected gamepads; connecting a second controller does not auto-enable Astal's 2P bird mode.
 - Added `tools/test_gamepad_slots.py` using SDL3's `SDL_AttachVirtualJoystick` / `SDL_DetachVirtualJoystick` to verify slot stability, duplicate-event suppression, and P1/P2 input isolation.
 
+### VDP2 `SFCCMD` Special CC (CRAM Bit 15) & Post-CC Colour Offset Ordering
+
+- **VDP2 register analysis (`@f2399` state dumps)**:
+  - `R12.BIN` (*Into the Darkness* cave) sets `CCCTL=0x0041` (`NBG0` CC enabled at `23/32` ratio) + **`SFCCMD=0x0003`** (`N0CCMD=3`, colour-calculation enable by CRAM bit 15 MSB). Out of `1,343` non-zero CRAM entries, only `16` have bit 15 set and `1,327` have bit 15 clear; without `SFCCMD`, all `1,327` solid cave-wall colours were blended at 72% transparency.
+  - `R22.BIN` (*Volcanic Valley* fire dragon) sets `CLOFEN=0x0011` (`NBG0` + `RBG0`, not Sprites), `COA/COB=(+15,+15,+15)`, and `CCCTL=0x0040` (Sprites CC). Applying colour offset before CC on both `top` and `second` differed from Saturn VDP2 hardware, which applies colour offset to `top` *after* colour calculation.
+  - `R64.BIN` (*Final Boss*) normally has `WCTLA..C=0303/0303/0003` at f2399 and enables a scroll-layer sprite window on later frames; our `WindowLine` guard prevents the GPU crash, while GPU-mode per-pixel BG sprite-window cutout remains a documented limitation.
+- **General fix (`tools/patches/satrecomp-vdp2-color-calc.patch`, reverse-check verified; supersedes `satrecomp-gpu-window-guard.patch`)**:
+  - Decoded `SFCCMD` (`0x1800EE`) into `BGParams::specialColorCalcMode` (`regs.h`, `regs.cpp`).
+  - Preserved CRAM bit 15 in bit 31 of `Renderer::Color()` and bypassed `FloorLine()` when `RBG0` uses `SFCCMD != 0` (`layers.cpp`).
+  - Added `LayerAllowsCC()` and moved `colorOffset` application after CC blending in both Software (`renderer.cpp`) and GPU (`GpuRow` packs per-pixel CC flag into alpha bit 3; `compose.frag` reads `a & 8`, splits `applyShadow`/`applyColorOffset`, `shaders.inc` regenerated).
+- **Verification**:
+  - Linux (`build/astal-dev/astal`) & Windows (`build/astal-windows/astal.exe`) compiled and linked cleanly.
+  - `boot.txt` (`900`f, `work/astal/coverage-boot-hniduo4h/report.json`) & `gameplay-probe.txt` (`3,600`f, `work/astal/coverage-gameplay-probe-j4hhezyy/report.json`) retain exact baseline hashes (`60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7` & `0863fb587211cb87a0e9cf938b03409c772b8d8973c3ef0d827788ab623ca0ac`, `warnings=[]`).
+  - `scenes-play/r12.txt` (`3,600`f, `work/astal/coverage-r12-evjnq69e/report.json`): passes all 5 runs (`0` fallbacks, `warnings=[]`, `hash_log_sha256=94190497882fa4616223d40bbb3036e39d04f2d5c73e10f9dc291a555a588f2c`); `frame-002400.png` changed on `17,334/71,680` px (`max_delta=115`, `bbox=[136, 0, 302, 168]`) vs pre-`SFCCMD` `coverage-r12-_w9w2u6u`.
+  - Software vs GPU parity (`--internal-scale 1 --output 320x224` `@f2400`): `r12` `MAD=0.1056` (`99.866%` within 8), `r22` `MAD=1.006` (`98.779%` within 8). `31/31` Python unit tests pass.
+
 
 
 
