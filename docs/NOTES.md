@@ -903,6 +903,14 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - `R21`/`R22` are **Volcanic Valley** (lava & fire dragon), `R23` is **Sea of Clouds**, `R24` is **Boss 2** (cavern vortex), `R31` is **The River of Dreams** (swirling water), `R33` is **The Forest Fiend** (vortex floor & vines), `R41` is **Glacial Rift** (ice cavern & mist), `R42` is **The Crystal Palace** (purple/cyan crystal cavern), `R51` is **The Plains of Destiny**, and `R12` is **Into the Darkness** (dark stalactite cave & light shafts).
 - Updated `games/astal/src/visual_test.cpp` labels/routing accordingly and verified item 1 (`Water & River Waves [R31]`) loads `R31.BIN` (`mode=6, round=3, stage=1`).
 
+### Milestone 7 Automatic P1/P2 Gamepad Slot Assignment (`tools/patches/satrecomp-gamepad-slots.patch`)
+
+- Replaced the shifting `std::vector<SDL_Gamepad *> gamepads` in `third_party/eval/satrecomp/port/frontend_sdl.cpp` with fixed player slots `slots[2]` / `slotIds[2]` + `extraPads` (exported & reverse-check verified in `tools/patches/satrecomp-gamepad-slots.patch`):
+  - `SDL_EVENT_GAMEPAD_ADDED` deduplicates by `SDL_JoystickID` and pointer, assigning to the lowest free slot (`0` then `1`, else `extraPads`).
+  - `SDL_EVENT_GAMEPAD_REMOVED` clears only the disconnected slot (`slots[1]` stays P2 if P1 disconnects; reconnecting fills `slots[0]`; `extraPads` never steal P1/P2).
+  - P1/P2 keyboard bindings remain active alongside connected gamepads; connecting a second controller does not auto-enable Astal's 2P bird mode.
+- Added `tools/test_gamepad_slots.py` using SDL3's `SDL_AttachVirtualJoystick` / `SDL_DetachVirtualJoystick` to verify slot stability, duplicate-event suppression, and P1/P2 input isolation.
+
 
 
 

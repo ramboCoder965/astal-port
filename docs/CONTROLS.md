@@ -88,5 +88,6 @@ Player 2 bindings must remain accessible on keyboard (even when only one gamepad
 ### Implemented Default Bindings (`third_party/eval/satrecomp/port/bindings.h`, `tools/patches/satrecomp-astal-bindings.patch`)
 
 - **Gamepad (P1 & P2)**: `C` = South, `B` = West, `A` = East, `X` = North, `Y` = Left Shoulder, `Z` = Right Shoulder, `L`/`R` = Left/Right Trigger, `Start` = Start, D-pad = D-pad.
+- **Automatic P1/P2 Slot Assignment (`tools/patches/satrecomp-gamepad-slots.patch`)**: First connected gamepad assigns to P1 (`slots[0]`), second assigns to P2 (`slots[1]`), any additional pads go to `extraPads` without stealing P1/P2. Disconnecting P1 leaves P2 in `slots[1]` (never shifts P2 to P1); reconnecting fills the lowest free slot. Connecting a second controller does not auto-enable Astal's 2P bird mode (player 2 still takes off/lands with `A`).
 - **Keyboard P1**: Arrows (`Up/Down/Left/Right`), `Return` (`Start`), `Z/X/C` (`A/B/C`), `A/S/D` (`X/Y/Z`), `Q/E` (`L/R`).
-- **Keyboard P2**: `T/G/F/H` (`Up/Down/Left/Right`), `Right Shift` (`Start`), `V/B/N` (`A/B/C`), `M/,/.` (`X/Y/Z`), `R/Y` (`L/R`).
+- **Keyboard P2**: `T/G/F/H` (`Up/Down/Left/Right`), `Right Shift` (`Start`), `V/B/N` (`A/B/C`), `M/,/.` (`X/Y/Z`), `R/Y` (`L/R`) — always active alongside connected gamepads.

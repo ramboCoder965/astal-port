@@ -1,0 +1,166 @@
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index 0f599ad..c256ecf 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -257,7 +257,19 @@ int RunWindowed(Port &port) {
+         }
+     }
+ 
+-    std::vector<SDL_Gamepad *> gamepads;
++    SDL_Gamepad *slots[2] = {nullptr, nullptr};
++    SDL_JoystickID slotIds[2] = {0, 0};
++    std::vector<SDL_Gamepad *> extraPads;
++    auto forEachGamepad = [&](auto &&fn) {
++        for (SDL_Gamepad *gp : slots) {
++            if (gp) {
++                fn(gp);
++            }
++        }
++        for (SDL_Gamepad *gp : extraPads) {
++            fn(gp);
++        }
++    };
+     SDL_Texture *texture = nullptr;
+     uint32_t texW = 0, texH = 0;
+     uint64_t shownSerial = 0;
+@@ -546,35 +558,67 @@ int RunWindowed(Port &port) {
+                     resetPoint(port.resetPoint.empty()); // (the first click sets it)
+                 }
+                 break;
+-            case SDL_EVENT_GAMEPAD_ADDED:
+-                if (SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which)) {
+-                    gamepads.push_back(gp);
++            case SDL_EVENT_GAMEPAD_ADDED: {
++                const SDL_JoystickID id = ev.gdevice.which;
++                const bool known = id == 0 || slotIds[0] == id || slotIds[1] == id ||
++                                   std::any_of(extraPads.begin(), extraPads.end(),
++                                               [id](SDL_Gamepad *gp) { return SDL_GetGamepadID(gp) == id; });
++                if (!known) {
++                    if (SDL_Gamepad *gp = SDL_OpenGamepad(id)) {
++                        if (gp == slots[0] || gp == slots[1] ||
++                            std::find(extraPads.begin(), extraPads.end(), gp) != extraPads.end()) {
++                            SDL_CloseGamepad(gp);
++                        } else if (!slots[0]) {
++                            slots[0] = gp;
++                            slotIds[0] = id;
++                        } else if (!slots[1]) {
++                            slots[1] = gp;
++                            slotIds[1] = id;
++                        } else {
++                            extraPads.push_back(gp);
++                        }
++                    }
+                 }
+                 break;
+-            case SDL_EVENT_GAMEPAD_REMOVED:
+-                for (auto it = gamepads.begin(); it != gamepads.end(); ++it) {
+-                    if (SDL_GetGamepadID(*it) == ev.gdevice.which) {
+-                        SDL_CloseGamepad(*it);
+-                        gamepads.erase(it);
+-                        break;
++            }
++            case SDL_EVENT_GAMEPAD_REMOVED: {
++                const SDL_JoystickID id = ev.gdevice.which;
++                if (slots[0] && slotIds[0] == id) {
++                    SDL_CloseGamepad(slots[0]);
++                    slots[0] = nullptr;
++                    slotIds[0] = 0;
++                } else if (slots[1] && slotIds[1] == id) {
++                    SDL_CloseGamepad(slots[1]);
++                    slots[1] = nullptr;
++                    slotIds[1] = 0;
++                } else {
++                    for (auto it = extraPads.begin(); it != extraPads.end(); ++it) {
++                        if (SDL_GetGamepadID(*it) == id) {
++                            SDL_CloseGamepad(*it);
++                            extraPads.erase(it);
++                            break;
++                        }
+                     }
+                 }
+                 break;
++            }
+             default: break;
+             }
+         }
+ 
+         if (port.opt.moviePlay.empty()) {
+-            // Keyboard and the first gamepad are player 1; a second gamepad is player 2 (who has keys only if
+-            // some were chosen)
++            // Keyboard and the first gamepad are player 1; a second gamepad is player 2 (who also keeps
++            // keyboard bindings so 2P bird mode and the two-controller code stay enterable)
+             uint16_t pads[2] = {0, 0};
+             const bool *keys = SDL_GetKeyboardState(nullptr);
+             if (!(SDL_GetModState() & SDL_KMOD_ALT)) {
+                 pads[0] |= ReadKeyboard(keys, 0);
+                 pads[1] |= ReadKeyboard(keys, 1);
+             }
+-            for (size_t i = 0; i < gamepads.size() && i < 2; i++) {
+-                pads[i] |= ReadGamepad(gamepads[i], static_cast<int>(i));
++            for (int i = 0; i < 2; i++) {
++                if (slots[i]) {
++                    pads[i] |= ReadGamepad(slots[i], i);
++                }
+             }
+             // (and the touch screen's, player 1's; its Menu button opens and closes the menu)
+             pads[0] |= touch.Read(port.menu.IsOpen());
+@@ -583,11 +627,11 @@ int RunWindowed(Port &port) {
+             }
+             // (the buttons themselves, on any gamepad, whatever they do in the game)
+             bool both = false, back = false;
+-            for (SDL_Gamepad *gamepad : gamepads) {
++            forEachGamepad([&](SDL_Gamepad *gamepad) {
+                 const bool held = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK);
+                 back = back || held;
+                 both = both || (held && SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_START));
+-            }
++            });
+             uint16_t pressed = pads[0] & ~previousPad;
+             previousPad = pads[0];
+             // Start and Select held together open and close the menu. Select alone does that here already, so
+@@ -612,14 +656,14 @@ int RunWindowed(Port &port) {
+             menuNow |= (previousPad & kPadRight) || keys[SDL_SCANCODE_RIGHT] ? recomp::kMenuRight : 0;
+             menuNow |= keys[SDL_SCANCODE_SPACE] || (keys[SDL_SCANCODE_RETURN] && !(SDL_GetModState() & SDL_KMOD_ALT)) ? recomp::kMenuConfirm : 0;
+             menuNow |= keys[SDL_SCANCODE_BACKSPACE] ? recomp::kMenuBack : 0;
+-            for (SDL_Gamepad *gamepad : gamepads) {
++            forEachGamepad([&](SDL_Gamepad *gamepad) {
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP) ? recomp::kMenuUp : 0;
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? recomp::kMenuDown : 0;
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? recomp::kMenuLeft : 0;
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ? recomp::kMenuRight : 0;
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH) ? recomp::kMenuConfirm : 0;
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_EAST) ? recomp::kMenuBack : 0;
+-            }
++            });
+             menuNow |= touch.Menu();
+             unsigned menuPressed = menuNow & ~previousMenu;
+             previousMenu = menuNow;
+@@ -648,14 +692,14 @@ int RunWindowed(Port &port) {
+                 look.x = key(SDL_SCANCODE_L) - key(SDL_SCANCODE_J);
+                 look.y = key(SDL_SCANCODE_K) - key(SDL_SCANCODE_I);
+                 look.zoom = key(SDL_SCANCODE_U) - key(SDL_SCANCODE_O);
+-                for (SDL_Gamepad *gamepad : gamepads) {
++                forEachGamepad([&](SDL_Gamepad *gamepad) {
+                     auto axis = [&](SDL_GamepadAxis which) {
+                         const float at = SDL_GetGamepadAxis(gamepad, which) / 32767.0f;
+                         return std::fabs(at) < 0.2f ? 0.0f : at;
+                     };
+                     look.x = std::clamp(look.x + axis(SDL_GAMEPAD_AXIS_RIGHTX), -1.0f, 1.0f);
+                     look.y = std::clamp(look.y + axis(SDL_GAMEPAD_AXIS_RIGHTY), -1.0f, 1.0f);
+-                }
++                });
+             }
+             satrecomp::Look() = look;
+             heldAtClose &= pads[0];
+@@ -810,9 +854,9 @@ int RunWindowed(Port &port) {
+     if (audio.stream) {
+         SDL_DestroyAudioStream(audio.stream);
+     }
+-    for (auto *gp : gamepads) {
++    forEachGamepad([](SDL_Gamepad *gp) {
+         SDL_CloseGamepad(gp);
+-    }
++    });
+     if (texture) {
+         SDL_DestroyTexture(texture);
+     }
