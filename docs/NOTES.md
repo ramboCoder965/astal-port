@@ -875,6 +875,14 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - **Verified in current build**: On frame `3000` (`f2999` state `fb0`), outer-ray pixels (`0x4eff`, `12,342` px) now average RGB `(145.6, 149.1, 183.2)` and inner-core pixels (`0x56ff`, `1,094` px) average RGB `(176.9, 205.3, 221.4)`.
 - **Fresh `gameplay-extended.txt` parity suite** (`5,400`f, `work/astal/coverage-gameplay-extended-qhampko9/report.json`): passes all 5 runs (`660,889,059` compiled blocks, `0` fallbacks, `0` lifted, `runtime_warnings: []`, `end_mode=5`, `hash_log_sha256=38efa22c6cba4f468e8ccbe17959569439be7e2536e98e1d4de11e66419da300`). `tools/pngdiff.py` vs pre-CC `z1ny1o4e`: `frame-003000.png` differs on `12,965/71,680` px (`max_delta=140`, `bbox=[55, 0, 319, 132]`); `frame-004800.png` differs on `7,594/71,680` px (`max_delta=122`, `bbox=[4, 0, 319, 122]`). **Owner visual acceptance (2026-11-22)**: god-ray rendering visually accepted on `qhampko9` captures; pixel-perfect reference fidelity remains unverified.
 
+### Milestone 3 Frame-Locked Visual & Audio Comparison (`tools/compare_ref.py`)
+
+- Added `tools/compare_ref.py` (`tools/test_compare_ref.py`) providing `align_image()` (best-match candidate selection, `mad`, `rmse`, `max_delta`, `mean_bias_rgb`, `pct_within_8/16/32`) and `align_audio()` (20ms RMS envelope cross-correlation to align across Mednafen's BIOS prefix); **30/30** Python unit tests pass.
+- Compared `work/astal/m3-ref-mednafen-boot/` (`sec-021..023`, `audio.wav`) against `astal` `APT.BIN` captures (`--shot-every 5`, `1200` frames):
+  - `sec-021.png` best-matches `f-000560`: `MAD=15.70`, `mean_bias_rgb=[-0.052, -0.55, 0.42]`; `sec-022.png` best-matches `f-000635` (`MAD=22.65`); `sec-023.png` best-matches `f-000700` (`MAD=19.62`). Note: Mednafen `qtrecord` outputs `682x448` (non-integer `2.13125x` horizontal stretch of `320x224`), so nearest-neighbor downscaling to `320x224` introduces horizontal sampling jitter rather than exact 1:1 pixels.
+  - Audio alignment (`audio.wav` vs `1200f` `SATRECOMP_AUDIO_DUMP`): `lag_seconds=2.8` (`123,480` frames), `envelope_corr=0.5369` (Mednafen includes the Saturn BIOS chime), `ref_rms=0.023068` vs `cand_rms=0.023768` (`rms_ratio=1.0304`, within 3%).
+- Checked `emulator/ymir-linux-x86_64-AVX2-v0.4.1/ymir-sdl3 --help`: Ymir has no headless/CLI frame or audio dump flags.
+
 
 
 
