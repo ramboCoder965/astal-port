@@ -1,0 +1,43 @@
+# AGENTS.md — Astal native port
+
+Standing rules for any coding agent working in this repository. Read `PLAN.md` next; it holds the milestones. Work through them in order and do not skip a milestone's acceptance checks.
+
+## What this project is
+
+A native Windows and Linux port of **Astal** (Sega Saturn, USA release) made by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a runtime that stands in for the Saturn's hardware. It is not an emulator wrapper and not a hand rewrite of the game.
+
+## Hard rules
+
+1. **No game data in git.** `versions/` (the disc images), anything extracted from them, the BIOS, and any generated C++ that embeds game code or data stay untracked. Add them to `.gitignore` before the first commit. The port loads the player's own disc image at run time.
+2. **Never modify the files in `versions/`.** Treat them as read-only. Work on copies under `work/`.
+3. **Graphics are not altered.** No filtering, no AI upscaling, no redrawn art, no changed palettes. Default output is the original pixels, point-sampled. Anything else is an option that defaults to off.
+4. **Gameplay speed is fixed.** Game logic always advances at the original rate (NTSC, about 59.94 ticks per second) regardless of display refresh rate. Never scale logic timing to reach a higher frame rate.
+5. **Every enhancement is a toggle** with the original behaviour as the default: widescreen, frame interpolation, restored content, difficulty options.
+6. **Determinism is the test.** The same input movie must produce the same per-frame hashes on every run and on both operating systems. A change that breaks determinism is a bug, even if the game looks fine.
+7. **Verify, don't trust.** Addresses, file names and toolkit features quoted in `PLAN.md` come from public write-ups and READMEs that were not checked against these disc images. Confirm each one before building on it and record the result in `docs/NOTES.md`.
+8. **Licences.** The toolkit chosen in milestone 1 sets the port's licence (satrecomp is GPL-3.0-only). Keep `THIRD_PARTY_NOTICES.md` current. Copy no code from emulators whose licence conflicts with it.
+
+## How to work
+
+- You cannot see the screen. Check your work with headless runs, per-frame hashes, PNG frame dumps compared by script, and audio dumps. When a result needs human eyes or hands, stop and add an entry to `docs/HUMAN_CHECKS.md` (what to run, what to look for), then continue with work that does not depend on it.
+- Keep a running log in `docs/NOTES.md`: what you learned about the game (memory map, file formats, addresses per disc version), dead ends, and open questions.
+- Keep `docs/STATUS.md` current: one line per milestone with done / in progress / blocked and the reason.
+- Small commits, one topic each, with the check you ran in the message.
+- If a milestone's approach fails twice, write down why in `docs/NOTES.md` and take the fallback named in `PLAN.md` instead of trying a third variation.
+- The host is Linux. Build and test Linux natively. Build Windows by cross-compiling with MinGW-w64 and smoke-test under Wine; the owner does the real-Windows check.
+
+## Layout
+
+```
+Astal/
+  AGENTS.md  PLAN.md
+  versions/            disc images, read-only, untracked
+  work/                extracted files, block databases, dumps, untracked
+  third_party/         toolkit (submodule or synced copy)
+  games/astal/         game.cfg, src/ (names, hooks, rewrites), movies/
+  src/                 port-specific code (frontend, options, extras)
+  tools/               scripts written for this project
+  docs/                NOTES.md, STATUS.md, HUMAN_CHECKS.md, CONTROLS.md
+```
+
+Adjust the layout to whatever the chosen toolkit expects, and note the change here.

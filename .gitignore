@@ -1,0 +1,15 @@
+# Player-owned media, extracted assets, and all generated game code/data
+/versions/
+/work/
+/generated/
+**/generated/
+/games/astal/recompiled/
+# Evaluation checkouts are never vendored implicitly
+/third_party/eval/
+/build/
+/build-*/
+/cmake-build-*/
+__pycache__/
+*.py[cod]
+# Saved web article assets may contain game artwork
+/Under the Microscope*
