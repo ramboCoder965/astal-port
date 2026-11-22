@@ -1,0 +1,122 @@
+diff --git a/port/main.cpp b/port/main.cpp
+index 7b55951..ada6be7 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -28,6 +28,25 @@
+ #include <SDL3/SDL_main.h> // (the game is a library whose SDL_main its activity calls: port/android.cpp)
+ #endif
+ 
++namespace {
++std::filesystem::path DefaultUserDataDir() {
++#ifdef _WIN32
++    if (const char *appdata = std::getenv("APPDATA"); appdata && *appdata) {
++        return std::filesystem::path(appdata) / "Astal";
++    }
++    return std::filesystem::path("Astal");
++#else
++    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
++        return std::filesystem::path(xdg) / "astal";
++    }
++    if (const char *home = std::getenv("HOME"); home && *home) {
++        return std::filesystem::path(home) / ".local" / "share" / "astal";
++    }
++    return std::filesystem::path("astal");
++#endif
++}
++} // namespace
++
+ #include <algorithm>
+ #include <cstdlib>
+ #include <map>
+@@ -326,13 +345,19 @@ bool Port::Init() {
+     smpc.STE = true;
+     sat.SMPC.LoadPersistentData(smpc);
+ 
++    if (opt.settingsPath.empty() && !opt.headless) {
++        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++    }
+     if (opt.backupPath.empty()) {
+-        // The game always gets backup memory. Without --backup it is a fresh one that is thrown away at exit
+-        // (tests: every run starts the same).
+-        opt.backupPath = (std::filesystem::temp_directory_path() /
+-                          ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
+-                             .string();
+-        temporaryBackup = true;
++        if (!opt.headless) {
++            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
++        } else {
++            // Headless runs without --backup get a fresh temporary image thrown away at exit.
++            opt.backupPath = (std::filesystem::temp_directory_path() /
++                              ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
++                                 .string();
++            temporaryBackup = true;
++        }
+     }
+     {
+         std::error_code ec;
+@@ -576,13 +601,19 @@ bool Port::Init() {
+     }
+     satrecomp::hle::Install(sat, std::move(image));
+ 
++    if (opt.settingsPath.empty() && !opt.headless) {
++        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++    }
+     if (opt.backupPath.empty()) {
+-        // The game always gets backup memory. Without --backup it is a fresh one that is thrown away at exit
+-        // (tests: every run starts the same).
+-        opt.backupPath = (std::filesystem::temp_directory_path() /
+-                          ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
+-                             .string();
+-        temporaryBackup = true;
++        if (!opt.headless) {
++            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
++        } else {
++            // Headless runs without --backup get a fresh temporary image thrown away at exit.
++            opt.backupPath = (std::filesystem::temp_directory_path() /
++                              ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
++                                 .string();
++            temporaryBackup = true;
++        }
+     }
+     {
+         std::error_code ec;
+@@ -714,6 +745,39 @@ bool Port::Init() {
+ #endif // SATRECOMP_OWN_MACHINE
+ 
+ void Port::RunFrame() {
++    // Coverage probes only: decimal frame, hexadecimal RAM word address/value.
++    // Use the CPU bus so code-write invalidation also observes a probe's changes.
++#ifdef SATRECOMP_OWN_MACHINE
++    struct TestWrite { uint64_t frame; uint32_t address, value; };
++    static const std::vector<TestWrite> testWrites = [&] {
++        std::vector<TestWrite> result;
++        const char *input = getenv("SATRECOMP_TEST_WRITES");
++        if (!input || !*input) return result;
++        auto invalid = [] {
++            fprintf(stderr, "test writes: require headless FRAME:RAM_WORD:VALUE entries\n");
++            exit(EXIT_FAILURE);
++        };
++        if (!opt.headless) invalid();
++        std::stringstream list(input);
++        std::string entry;
++        while (std::getline(list, entry, ',')) {
++            unsigned long long when;
++            unsigned long long address, value;
++            char extra;
++            if (entry.find('-') != std::string::npos ||
++                sscanf(entry.c_str(), "%llu:%llx:%llx%c", &when, &address, &value, &extra) != 3 ||
++                address < 0x06000000 || address > 0x060FFFFE || (address & 1) || value > 0xFFFF) invalid();
++            result.push_back({when, static_cast<uint32_t>(address), static_cast<uint32_t>(value)});
++        }
++        return result;
++    }();
++    for (const auto &write : testWrites) {
++        if (frame == write.frame) {
++            saturn->masterSH2.Write16(write.address, static_cast<uint16_t>(write.value));
++            fprintf(stderr, "test write %llu %08X %04X\n", static_cast<unsigned long long>(frame), write.address, write.value);
++        }
++    }
++#endif
+     // Debugging aid (SATRECOMP_PEEK=ADDR,ADDR,... hex): these longwords of memory, whenever one has changed
+     // since the frame before
+     static const char *peek = getenv("SATRECOMP_PEEK");

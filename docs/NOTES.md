@@ -811,6 +811,12 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - **Audio determinism (`SATRECOMP_AUDIO_DUMP` + `tools/audiodiff.py`)**: Two independent headless, muted runs of `gameplay-probe.txt` (`3,600` frames, `work/astal/m3-audio-det-1/audio.pcm` vs `work/astal/m3-audio-det-2/audio.pcm`) match bit-for-bit (`2,656,325` frames / `60.2341s`, `rms=0.044526`, `peak=0.495605`, `first_nz=240056`, `max_delta=0`, `rms_diff=0.0`, `corr=1.0`). `options-probe.txt` audio dump (`work/astal/m3-audio-options/audio.pcm`) also produces `2,656,325` frames (`rms=0.032649`, `peak=0.618103`, `first_nz=240056`).
 - **Backup RAM audit (`third_party/eval/satrecomp/port/main.cpp`)**: `backup.bin` is a standard 32,768-byte Saturn `"BackUpRam Format"` image (`satrecomp::hle::OpenBackup` at `main.cpp:590`). Note for Milestone 3/8: when `--backup` is omitted, `main.cpp:579-590` currently creates a temporary `satrecomp-backup-<pid>.bin` in `temp_directory_path()` and deletes it at exit (`main.cpp:1349`); a persistent per-user default path (`SDL_GetPrefPath`) is not yet wired when `--backup` is omitted.
 
+### Persistent per-user backup RAM default & `r14`/`r22` warning check
+
+- **`r14`/`r22` VDP2 warning check**: Running `scenes-play/r14.txt` (`5,400`f boss, `work/astal/m3-warn-r14/run.log`) and `scenes-play/r22.txt` (`5,400`f river, `work/astal/m3-warn-r22/run.log`) with `satrecomp-vdp2-color-calc.patch` produces **zero** `video:` / `sound CPU:` / `CD drive:` warnings and `0` fallbacks.
+- **`tools/patches/satrecomp-per-user-backup.patch`**: Added `DefaultUserDataDir()` in `third_party/eval/satrecomp/port/main.cpp` (`%APPDATA%/Astal` on Windows, `$XDG_DATA_HOME/astal` or `~/.local/share/astal` on POSIX). Interactive runs (`!opt.headless`) now default `--backup` to `<user_data>/backup.bin` and `--settings` to `<user_data>/settings.ini`, while `--headless` runs without `--backup` retain an isolated temporary backup deleted on exit. Verified Linux (`build/astal-dev/astal`) and MinGW-w64 Windows (`build/astal-windows/astal.exe`) builds, `32,768`-byte `"BackUpRam Format"` persistence across repeated runs (`work/astal/m3-bup-test/backup.bin`), and headless isolation (`XDG_DATA_HOME` untouched).
+
+
 
 
 
