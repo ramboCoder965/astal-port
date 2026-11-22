@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_coverage import compare, read_hashes, read_stats
+from check_coverage import check_test_writes, compare, parse_test_writes, read_hashes, read_stats
 
 
 def statistics(recompiled=100, interpreted=0, single=0, lifted=0):
@@ -12,6 +12,23 @@ def statistics(recompiled=100, interpreted=0, single=0, lifted=0):
 
 
 class CoverageChecks(unittest.TestCase):
+    def test_writes_are_bounded_ordered_and_canonical(self):
+        self.assertEqual(parse_test_writes(['637:060dbb82:4', '0:06000000:abcd'], 1800),
+                         ['0:06000000:ABCD', '637:060DBB82:0004'])
+        for entry in ('-1:06000000:0', '1800:06000000:0', '0:06000001:0', '0:06100000:0',
+                      '0:05ffffff:0', '0:06000000:10000', '0:06000000:0:extra', '0:606000000:0'):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                parse_test_writes([entry], 1800)
+
+    def test_requested_writes_must_have_executed(self):
+        expected = ['637:060DBB82:0004']
+        check_test_writes('test write 637 060DBB82 0004\n', expected)
+        check_test_writes('', [])
+        for log in ('', 'test write 638 060DBB82 0004\n', 'test write 637 060DBB82 0005\n',
+                    'test write 637 060DBB82 0004\ntest write 637 060DBB82 0004\n'):
+            with self.subTest(log=log), self.assertRaises(RuntimeError):
+                check_test_writes(log, expected)
+
     def test_fallback_and_empty_execution_fail(self):
         for log in (statistics(interpreted=1), statistics(recompiled=0), statistics(single=1),
                     statistics(lifted=1), ''):

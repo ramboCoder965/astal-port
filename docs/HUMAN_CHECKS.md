@@ -31,6 +31,15 @@ The updated interpreter probe reaches mode 05/state 02/substate 01 by frame 3600
 - The same movie briefly holds Right and presses A/B after frame 2400. Confirm whether the picture changes look consistent with gameplay rather than an error, transition or corrupt display. Do not infer a completed/playable stage merely from mode/state words or changing pixels.
 - Audio balance, real controls and reference correctness remain unverified. Toolkit audio is unchanged; no private SCSP components have been integrated.
 
+## Milestone 2 — Alternate-title scene-entry samples
+
+The test-only mode-04 route exposes the game's existing selector. All 25 choices have recorded loaded-file fingerprints, but the agent cannot identify their rendered scenes or certify successful scene completion.
+
+- Selector images are `work/astal/stage-selector-menu/frame-001200.png` and `frame-001400.png`; confirm the menu/scene list is recognizable and describe display errors.
+- Scene samples are under `work/astal/scenes-xetzlzbc/rXX/`, where XX is the selector label. Inspect `frame-001800.png`, `frame-002400.png` and `frame-003600.png`, particularly R11, R19, R64 and R97. Confirm whether each looks consistent with the selected scene and whether it is running or stalled.
+- Five recorded choices return to mode 08 by frame 3600. Their return timing is an observation, not an approved behavior or a claim that a stage was completed.
+- These are coverage probes that intentionally change the mode word before frame 637. Normal boot remains a separate baseline. All captures are saved lossless PNGs; no emulator or audio needs to run for inspection.
+
 ## Later checks
 
 An interpreter boot build exists; gameplay and full sound correctness are not yet established. Screen, sound, controller and real-Windows checks will receive exact commands and expected behavior when their milestone builds exist.

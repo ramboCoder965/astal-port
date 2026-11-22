@@ -1,0 +1,11 @@
+# Coverage only: pair with --test-write 637:060DBB82:0004.
+# Open the alternate title and its existing stage selector; no scene confirmation.
+0 0000 0000
+600 0800 0000
+604 0000 0000
+900 0800 0000
+904 0000 0000
+1000 2000 0000
+1004 0000 0000
+1200 0800 0000
+1204 0000 0000
