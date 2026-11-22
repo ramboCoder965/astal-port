@@ -111,11 +111,21 @@ inline constexpr std::uint32_t kObjectUpdateLoop = 0x060baf08;
 inline constexpr std::uint32_t kObjectPoolInit = 0x060baf70;
 inline constexpr std::uint32_t kObjectAlloc = 0x060bafb8;
 
-// Options / Secret Mode / Stage Select flags in resident RAM (32-bit big-endian longwords).
-inline constexpr std::uint32_t kSecretModeFlag = 0x060dbbd0; // 32-bit BE longword (0 or 1; set on Options exit after P2 Secret Mode code)
-inline constexpr std::uint32_t kStereoModeLong = 0x060dbbd4; // 32-bit BE longword (0=STEREO, 1=MONO)
-inline constexpr std::uint32_t kDifficultyLong = 0x060dbbe0; // 32-bit BE longword (1..7)
-inline constexpr std::uint32_t kLivesSettingLong = 0x060dbbe4; // 32-bit BE longword (lives - 1)
+// Options / Secret Mode / Stage Select / Gameplay flags in resident RAM.
+inline constexpr std::uint32_t kPauseFlagLong = 0x060dbb74;           // 32-bit BE longword (0=running, 1=paused)
+inline constexpr std::uint32_t kDebugDisplayWord = 0x060dbb9e;        // 16-bit BE word (non-zero shows debug text & VBlank/HCNT CPU bar)
+inline constexpr std::uint32_t kSoftResetFlagLong = 0x060dbba8;       // 32-bit BE longword (set to 1 on P1/P2 A+B+C+Start)
+inline constexpr std::uint32_t kFrameCounterLong = 0x060dbbc0;        // 32-bit BE longword (incremented once per main-loop tick)
+inline constexpr std::uint32_t kSecretModeFlag = 0x060dbbd0;          // 32-bit BE longword (0 or 1; set on Options exit after P2 Secret Mode code)
+inline constexpr std::uint32_t kStereoModeLong = 0x060dbbd4;          // 32-bit BE longword (0=STEREO, 1=MONO)
+inline constexpr std::uint32_t kDifficultyLong = 0x060dbbe0;          // 32-bit BE longword (1..7)
+inline constexpr std::uint32_t kLivesSettingLong = 0x060dbbe4;        // 32-bit BE longword (lives - 1; boot default 3)
+inline constexpr std::uint32_t kPad1ControlTypeLong = 0x060dbbec;    // 32-bit BE longword (0..5)
+inline constexpr std::uint32_t kPad2ControlTypeLong = 0x060dbbf0;    // 32-bit BE longword (0..5)
 inline constexpr std::uint32_t kStageSelectUnlockedFlag = 0x060dbcb8; // 32-bit BE longword (0 or 1; set on Title Menu after P1 Stage Select code)
+inline constexpr std::uint32_t kContinuesUsedLong = 0x060dbd34;       // 32-bit BE longword (R95.BIN 0x0602bb04 checks >= 1 for USA continue limit)
+inline constexpr std::uint32_t kCurrentHpByte = 0x060dbd38;           // 8-bit HP (USA hardcoded 3 at 6 sites in kMode05Handler)
+inline constexpr std::uint32_t kMaxHpByte = 0x060dbd39;               // 8-bit max HP (USA hardcoded 3)
+inline constexpr std::uint32_t kReserveLivesByte = 0x060dbd3a;        // 8-bit remaining reserve lives (copied from kLivesSettingLong)
 
 } // namespace astal

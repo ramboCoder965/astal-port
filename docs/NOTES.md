@@ -816,6 +816,17 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 - **`r14`/`r22` VDP2 warning check**: Running `scenes-play/r14.txt` (`5,400`f boss, `work/astal/m3-warn-r14/run.log`) and `scenes-play/r22.txt` (`5,400`f river, `work/astal/m3-warn-r22/run.log`) with `satrecomp-vdp2-color-calc.patch` produces **zero** `video:` / `sound CPU:` / `CD drive:` warnings and `0` fallbacks.
 - **`tools/patches/satrecomp-per-user-backup.patch`**: Added `DefaultUserDataDir()` in `third_party/eval/satrecomp/port/main.cpp` (`%APPDATA%/Astal` on Windows, `$XDG_DATA_HOME/astal` or `~/.local/share/astal` on POSIX). Interactive runs (`!opt.headless`) now default `--backup` to `<user_data>/backup.bin` and `--settings` to `<user_data>/settings.ini`, while `--headless` runs without `--backup` retain an isolated temporary backup deleted on exit. Verified Linux (`build/astal-dev/astal`) and MinGW-w64 Windows (`build/astal-windows/astal.exe`) builds, `32,768`-byte `"BackUpRam Format"` persistence across repeated runs (`work/astal/m3-bup-test/backup.bin`), and headless isolation (`XDG_DATA_HOME` untouched).
 
+### Tick rate (M4), controls (M7), and Milestone 8 extras verification in 3S
+
+- **Game tick rate (Milestone 4)**: Disassembly of `A0SYS.BIN` (`kMainLoop` `0x060b0000`, `kMainFrameTail` `0x060b0994`, `kWaitForVideoSync` `0x060e5854`) and all 25 `R*.BIN` stage overlays confirms **60 Hz (1 VBlank per tick, ~59.94 Hz)** throughout gameplay: all 25 `R*.BIN` overlays call SBL `SCL_SetFrameInterval(1)` (`0x060e578c`), and `A0SYS`/`LOG`/`APT`/`BPT`/`CPT`/`TIT` pass `0xFFFF` (1 VBlank once VDP1 finishes). The multi-VBlank divider branch (`r4 >= 2`) is never enabled by any 3S binary.
+- **Controls (`docs/CONTROLS.md`, Milestone 7)**: Documented all 6 Control Types (`0..5`, `0x060b835a`), exact `R94.BIN` control labels (`0x0603ed0c..0x0603ed38`), pause/soft-reset precedence (`0x060bece0` / `0x060b09c8`), 2P bird activation (`0x0603e970`, 1800f AI revert `0x0603e9ec`), both two-controller codes, and the recommended action-based modern pad mapping.
+- **Milestone 8 3S addresses (`games/astal/src/addresses.h`)**:
+  - `0x060b02a8` is `e208` (`mov #8, r2`); `e204` selects `kMode04AlternateTitle` (`TIT.BIN`).
+  - `kDebugDisplayWord` (`0x060dbb9e`, 16-bit BE) gates 4 resident debug-print/CPU-bar helpers (`0x060b700c`, `0x060b70c6`, `0x060b71b0`, `0x060b72c4`) and per-stage `R*.BIN` debug text.
+  - `kCurrentHpByte`/`kMaxHpByte` (`0x060dbd38`/`0x060dbd39`) are hardcoded to `3` at 6 sites in `kMode05Handler`; `kContinuesUsedLong` (`0x060dbd34`) is checked `>= 1` in `R95.BIN` (`0x0602bb04`).
+  - `"ASS HEAD"` (`0x060c2cf0`), `"ASS PALETTE"` (`0x060c2cfc`), and `"ASS SCHAR"` (`0x060c2d08`) are stripped developer log strings in `A0SYS.BIN` `0x060b2898` passed to a no-op `rts; nop` stub at `0x060beb94` — not an unused display mode.
+
+
 
 
 
