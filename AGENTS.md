@@ -40,6 +40,15 @@ The sole supported release is **Astal (USA) (3S)**, per the owner. Other disc su
 - If a milestone's approach fails twice, write down why in `docs/NOTES.md` and take the fallback named in `PLAN.md` instead of trying a third variation.
 - The host is Linux. Build and test Linux natively. Build Windows by cross-compiling with MinGW-w64 and smoke-test under Wine; the owner does the real-Windows check.
 - Use Linux as the routine development loop. Cross-build Windows and run a small headless/muted Wine smoke test at coherent checkpoints; use affected Windows tests for platform-specific changes. Reserve the full cross-platform movie matrix for milestone acceptance or a demonstrated platform/parity problem. Do not put every coverage discovery or small runtime iteration behind a full Windows rebuild/replay. All milestone acceptance checks still apply.
+- **Categorize every graphics fix**: Every graphics fix must explicitly identify which of these categories it belongs to (in commit messages and `docs/NOTES.md`):
+
+| Category | Meaning |
+|---|---|
+| `Hardware accuracy` | Corrects behavior inconsistent with Saturn hardware |
+| `Reference parity` | Improves agreement with a trusted emulator |
+| `Renderer parity` | Improves software/GPU agreement |
+| `Compatibility` | Fixes crashes, hangs, or broken gameplay |
+| `Performance` | Improves speed without changing intended behavior |
 
 ## Layout
 
