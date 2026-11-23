@@ -43,7 +43,7 @@ CASES: tuple[ParityCase, ...] = (
         min_pct_within_8=98.0,
         test_writes=('637:060DBB82:0004',),
         # Hardware disables gradation in CRMD=1 (RAMCTL=0x130E); lock SW hash to prevent regression.
-        expected_sw_sha256={2400: 'd89e91afc967a8a23b17994e12166df5eed0fca9a7d9cb67f18de099f9d6bdfd'},
+        expected_sw_sha256={2400: '86abe3a58088835e5cb9b8e64c3baf08b84462a1375c021b29b14d56fc915a21'},
     ),
     ParityCase(
         name='r64',

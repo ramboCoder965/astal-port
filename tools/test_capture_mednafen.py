@@ -17,6 +17,10 @@ class CaptureMednafenTests(unittest.TestCase):
         self.assertIn('44100', cmd)
         idx = cmd.index('-sound.volume')
         self.assertEqual(cmd[idx + 1], '0')
+        slstart_idx = cmd.index('-ss.slstart')
+        self.assertEqual(cmd[slstart_idx + 1], '8')
+        slend_idx = cmd.index('-ss.slend')
+        self.assertEqual(cmd[slend_idx + 1], '231')
 
     def test_check_disk_space_enforces_floor(self):
         with tempfile.TemporaryDirectory() as folder:

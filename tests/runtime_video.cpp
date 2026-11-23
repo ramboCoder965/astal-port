@@ -391,18 +391,40 @@ void testSpecialCcAndPostCcOffset(DualRunner &runner) {
             r.WriteVdp2Reg(0xEC, 0x0001); // CCCTL: NBG0 CC on
             r.WriteVdp2Reg(0xEE, 0x0003); // SFCCMD: N0CCMD=3 (CRAM bit 15)
             r.WriteVdp2Reg(0xF8, 0x0204); // PRINA: NBG0=4, NBG1=2
-            r.WriteVdp2Reg(0x108, 0x0010); // CCRNA: NBG0 ratio = 16/32 (50%)
+            r.WriteVdp2Reg(0x108, 0x000F); // CCRNA: NBG0 ratio = 15 -> 16:16 (50%, VDP2 31-r : 1+r)
             r.WriteVdp2Reg(0x110, 0x0001); // CLOFEN: NBG0 color offset A
             r.WriteVdp2Reg(0x114, 15);     // COAR: +15 red (post-CC)
         },
         swOut, gpuOut);
-    checkMaxDelta(swOut, gpuOut, 1, "SFCCMD + post-CC offset SW vs GPU");
+    checkMaxDelta(swOut, gpuOut, 0, "SFCCMD + post-CC offset SW vs GPU");
     const Rgb noCc = unpackPixel(gpuOut[10u * kWidth + 50u]);
     const Rgb withCc = unpackPixel(gpuOut[10u * kWidth + 200u]);
     // Entry 1 (no CC): blue=(0,0,160) + offset(+15,0,0) -> (15, 0, 160)
     require(noCc.r == 15 && noCc.b == 160, "SFCCMD MSB=0 pixel blended unexpectedly");
-    // Entry 2 (CC 50% with red(160,0,0)): (80,0,80) + offset(+15,0,0) -> (95, 0, 80)
-    require(std::abs(withCc.r - 95) <= 1 && std::abs(withCc.b - 80) <= 1, "SFCCMD MSB=1 or post-CC offset mismatch");
+    // Entry 2 (CC 16:16 with red(160,0,0)): (80,0,80) + offset(+15,0,0) -> (95, 0, 80)
+    require(withCc.r == 95 && withCc.b == 80, "SFCCMD MSB=1 or post-CC offset mismatch");
+
+    // Verify hardware ratio=0 (31:1 blend, used by APT.BIN opening artwork) against black backdrop
+    runner.renderBoth(
+        fix, 0,
+        [](Renderer &r) {
+            r.WriteVdp2Reg(0x00, 0x8000);
+            r.WriteVdp2Reg(0x0E, 0x0000);
+            r.WriteVdp2Reg(0x10, 0x4444);
+            r.WriteVdp2Reg(0x12, 0x4444);
+            r.WriteVdp2Reg(0x20, 0x0001);  // BGON: NBG0 only (second = black back screen)
+            r.WriteVdp2Reg(0x28, 0x0012);  // CHCTLA: NBG0 256-col bitmap
+            r.WriteVdp2Reg(0x78, 0x0001);
+            r.WriteVdp2Reg(0x7C, 0x0001);
+            r.WriteVdp2Reg(0xEC, 0x0001);  // CCCTL: NBG0 CC on
+            r.WriteVdp2Reg(0xEE, 0x0003);  // SFCCMD: N0CCMD=3
+            r.WriteVdp2Reg(0xF8, 0x0004);
+            r.WriteVdp2Reg(0x108, 0x0000); // CCRNA: ratio=0 -> 31:1
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 0, "VDP2 ratio=0 (31:1) SW vs GPU");
+    const Rgb ratio0Cc = unpackPixel(gpuOut[10u * kWidth + 200u]);
+    require(ratio0Cc.b == ((160 * 31) >> 5), "VDP2 ratio=0 did not apply 31:1 hardware weight (expected 155)");
 }
 
 // 5. VDP2 active-display register latching (VBLANK COAR write must not bleed into GPU frame)

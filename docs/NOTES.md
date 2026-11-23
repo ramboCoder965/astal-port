@@ -1010,6 +1010,22 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - Added `mode01-logo`, `mode03-bpt` (`BPT.BIN` Cinepak), and `mode05-cpt` (`CPT.BIN` Cinepak) to `tools/check_gpu_parity.py --suite extended`; all `10/10` extended cases pass (`work/astal/gpu-parity-auxc9ptc/report.json`), including `mode01-logo @900` (`mad=0.0000, 100.00% <= 8`), `mode03-bpt` (`mad=0.0000/0.0739/0.0310`), `mode05-cpt` (`mad=0.0000/0.0739/0.0310`), and `r22 @2400` (`mad` improved from `1.0060` to `0.4191`).
   - Rebuilt Windows (`build/astal-windows/astal.exe`) and verified `boot.txt` (900f) under Wine (`work/astal/coverage-boot-frtyfuik/report.json`, `0` fallbacks, exact Linux/Wine parity).
 
+### VDP2 `31-r : 1+r` Hardware Color-Calculation Ratio Table & Mednafen `slstart=8..231` Active-Line Window (`Hardware accuracy`, `Reference parity`, `Renderer parity`)
+
+- **Root cause of remaining Mednafen `APT.BIN` delta (`MAD=8.69` / `0.00%` exact)**:
+  1. `tools/capture_mednafen.py` previously passed `-ss.slstart 0 -ss.slend 223`. In Mednafen's Saturn core (`ss.slstart=0, ss.slend=239` 240-line field), the 224 active NTSC VDP2 scanlines are centered at **`8..231`**; `0..223` captured 8 top VBLANK overscan lines (`y=0..7` all black) and shifted the image down by 8 lines while clipping VDP2 lines `216..223`.
+  2. Disassembly of `APT.BIN` (`0x06002b0a..0x06002b60` and `0x06004ad2`) plus `SATRECOMP_PEEK` of `APT.BIN`'s private VDP2 mirror (`0x0600b488..0x0600b4a0`) showed `APT.BIN` writes `CCCTL = 0x0043` (`NBG0 + NBG1 + Sprites` CC ON) and `CCRNA = 0x0000` (`ratio = 0`) directly to hardware (`0x25f800ec`/`0x25f80108`).
+  3. Per the Sega Saturn VDP2 User's Manual (`ST-058-R2-060194`, Table 12.1 "Color Calculation Ratio"), Ymir (`ymir::vdp::VDP2Regs::Write` `(~ratio) & 0x1F = 31 - ratio` + `VDP2DrawLine`), and Mednafen, 5-bit CC ratio `r` (`0..31`) weights the two layers as **`(31 - r) : (1 + r)`** (`31:1` at `r=0` through `0:32` at `r=31`), whereas `satrecomp-vdp2-color-calc.patch` previously used `(32 - r) : r` (`32:0` at `r=0`).
+- **Fix**:
+  - Updated `Renderer::ComposeLine()` (`third_party/eval/satrecomp/video/renderer.cpp`) to `topWeight = 31u - ratio; secWeight = 1u + ratio;`.
+  - Updated `third_party/eval/satrecomp/video/shaders/compose.frag` (+ regenerated `video/shaders.inc`) to use `(31 - r)` and `(1 + r)` with integer-exact 8-bit floor truncation (`floor((cTop * float(31 - r) + cSec * float(1 + r)) / 32.0) / 255.0` and `floor((c0 * 2.0 + c1 + c2) * 0.25) / 255.0` for gradation), exported and reverse-check verified in `tools/patches/satrecomp-vdp2-color-calc.patch`.
+  - Updated `tools/capture_mednafen.py` (`tools/test_capture_mednafen.py`) to `-ss.slstart 8 -ss.slend 231`.
+- **Verification**:
+  - **Mednafen full-frame (`320x224`) reference parity (`work/astal/m3-ref-mednafen-sl8/`)**: `sec-024.png` vs `f-000739.png` achieves **`99.29%` bit-for-bit exact pixel match** (`MAD=0.6268`, `99.29% <= 8`); `sec-025.png` vs `f-000799.png` achieves **`98.93%` bit-for-bit exact pixel match** (`MAD=1.0201`, `98.93% <= 8`, `mean_bias_rgb=[0.338, 0.415, 0.263]` at 5-frame step `f-000800` `MAD=2.2085`).
+  - **Tier 1 (`tests/runtime_video.cpp`)**: Added `ratio=0` (`31:1`, `160 -> 155`) and `ratio=15` (`16:16`, 50%) assertions with `maxDelta=0`; `5/5` tests pass (`gpu=yes`), `runtime_cd` PASS, `36/36` Python unit tests pass.
+  - **Tier 2 (`tools/check_gpu_parity.py`, `work/astal/gpu-parity-cvg7owes/report.json`)**: `boot @600/@900` retains `MAD=0.0000` (`100.00% <= 8`), `r31 @2400` MAD improves from `0.4353` to **`0.2311`** (`99.48% <= 8`, locked SW SHA-256 `86abe3a58088835e5cb9b8e64c3baf08b84462a1375c021b29b14d56fc915a21`), `r12 @2400` MAD improves from `0.1056` to **`0.0397`** (`99.87% <= 8`), `r22 @2400` MAD improves to **`0.4053`** (`98.78% <= 8`), and `r64` passes (`@2400 1.1270`, `@3000 0.7147`, `@3600 0.5338`).
+  - **Linux + Wine `boot.txt` 900f suite (`work/astal/coverage-boot-bg2n47hl/report.json`)**: All 6 runs (`interpreter`, `blocks`, `native-1..3`, `wine`) pass with `0` fallbacks, unchanged `hash_log_sha256=60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, and identical Linux/Wine PNGs.
+
 
 
 
