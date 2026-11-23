@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from capture_mednafen import build_command, check_disk_space, should_stop
+from capture_mednafen import build_command, build_crop_scale_filter, check_disk_space, should_stop
 
 
 class CaptureMednafenTests(unittest.TestCase):
@@ -30,6 +30,13 @@ class CaptureMednafenTests(unittest.TestCase):
         self.assertEqual(should_stop(20.0, 1024, 5000, 20.0, 10000, 2000), 'timeout')
         self.assertEqual(should_stop(5.0, 10000, 5000, 20.0, 10000, 2000), 'size_cap')
         self.assertEqual(should_stop(5.0, 1024, 1999, 20.0, 10000, 2000), 'disk_floor')
+
+
+    def test_build_crop_scale_filter(self):
+        self.assertIsNone(build_crop_scale_filter(320, 224))
+        self.assertEqual(build_crop_scale_filter(682, 448), 'crop=640:448:22:0,scale=320:224:flags=neighbor')
+        self.assertEqual(build_crop_scale_filter(704, 448), 'crop=640:448:32:0,scale=320:224:flags=neighbor')
+        self.assertEqual(build_crop_scale_filter(640, 480), 'scale=320:224:flags=neighbor')
 
 
 if __name__ == '__main__':

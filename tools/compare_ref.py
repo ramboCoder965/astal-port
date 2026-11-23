@@ -83,8 +83,9 @@ def align_audio(ref_path, cand_path, cand_rate=44100, window_ms=20):
     best_lag_win = 0
     best_corr = 0.0
     if len(sub) >= 2 and len(ref_env) >= 2:
-        # Slide sub across ref_env (allow lag >= -c_start so active region stays in ref_env)
-        max_shift = max(1, len(ref_env) - min(len(sub), len(ref_env)) + 1)
+        # Slide sub across ref_env, allowing partial-tail overlap when ref is shorter than sub at the tail
+        min_overlap = max(2, min(len(sub), len(ref_env), int(round(1000.0 / window_ms))))
+        max_shift = max(1, len(ref_env) - min_overlap + 1)
         sub_norm = sub - sub.mean()
         sub_den = np.sqrt((sub_norm ** 2).sum())
         if sub_den > 1e-12:

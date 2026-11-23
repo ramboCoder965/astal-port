@@ -965,6 +965,25 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
     - `r51`: `MAD=0.0240` (`99.967% <=8`), `warns=[]`
     - `r53`: `MAD=0.1476` (`99.566% <=8`), `warns=[]`
 
+### VDP2 Gradation CC (`R31`), 7-Movie Audit, Audio/Mednafen Tool Fixes, and Backup RAM Audit
+
+- **VDP2 Gradation Calculation (`BOKEN` + `BOKN`, `tools/patches/satrecomp-vdp2-color-calc.patch`, reverse-check verified)**:
+  - **Root cause (`R31` `152,544`-line warning)**: Probing `R31.BIN` (*The River of Dreams*) VDP2 registers showed `CCCTL=0x9050` on frames `1719..2399` (`681 * 224 = 152,544` lines): `BOKEN=1` (horizontal 3-dot gradation), `BOKN=1` (`RBG0`), `EXCCEN=0` (no 3-layer extended CC), `CCRNR` ramping `0x16 -> 0x1F`.
+  - **Fix**: Decoded `colorCalcGradationLayer` (`kBokenLayer[Bits(CCCTL, 12, 14)]`) in `video/regs.{h,cpp}`, forwarded `colorCalcGradation` + `colorCalcGradationLayer` in `video/frame.h`, `video/renderer.cpp` (`GpuEndFrame`), and `video/gpu.cpp` (`ccCtrl.y` bit 2 + `ccLayerHigh.w`, no UBO layout change), and implemented VDP2 3-dot horizontal gradation (`(2*C(x) + C(x-1) + C(x-2)) >> 2`) in both `Renderer::ComposeLine()` (`video/renderer.cpp`) and `video/shaders/compose.frag` (`shaders.inc` regenerated).
+  - **Verified**:
+    - `scenes-play/r31.txt` (2400f, `SATRECOMP_TEST_WRITES=637:060DBB82:0004`): **zero** `video: composition` warnings in both `--video software` and `--video gpu` (`work/astal/m3-r31-grad-{sw,gpu}/run.log`); SW-vs-GPU `@f2400` `MAD=0.5345` (`99.478% <=8`).
+    - `boot.txt` (900f): Linux (`work/astal/coverage-boot-2cy0htws/report.json`) retains `hash_log_sha256=60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7` (`0` fallbacks); Windows (`build/astal-windows/astal.exe`) and Wine `--wine-reference` (`work/astal/coverage-boot-6acg7sxz/report.json`, `0` fallbacks) pass.
+- **Non-`scenes-play/` 7-movie SW-vs-GPU & warning audit (`work/astal/m3-diag-audit/`)**:
+  - **Zero** `video:` / `sound CPU:` / `CD drive:` warnings across all 14 runs (`boot`, `options-probe`, `mode01-logo`, `mode03-bpt`, `mode05-cpt`, `mode07-autodemo`, `gameplay-extended`).
+  - `boot` (`@600`/`@900`), `mode01-logo` (`@900`/`@1200`), `mode03-bpt` (`@1200..@3600`), and `mode05-cpt` (`@1200..@2400`) all match with `MAD=0.0000` (`100.0% <=8`); `options-probe` (`@1500` `0.1379`, `@2100`/`@3300` `0.0000`) and `gameplay-extended` (`@2400` `0.0385`, `@3000` `0.0437`, `@3600` `0.0109`).
+  - **Next follow-up**: `mode07-autodemo.txt @3600` (`mode 08` title backdrop) showed `MAD=6.5505` (`65.036% <=8`, `25,062` px differing across full frame while `@1200..@3000` were `<=0.1686`).
+- **Audio & CD-DA audit (`work/astal/m3-diag-audio/`)**:
+  - `boot.pcm`, `options-probe.pcm`, `gameplay-probe.pcm`, and `mode03-bpt.pcm` all have `0` clipping samples, `<4e-4` DC offset, and `0` `sound CPU:`/`CD drive:` warnings; no SCSP defect observed (private SCSP components remain unintegrated).
+  - Fixed `tools/compare_ref.py` `align_audio()` `max_shift` bound so longer candidate audio can align against a shorter Mednafen post-BIOS tail (`tools/test_compare_ref.py`); `boot.pcm` vs `work/astal/m3-ref-mednafen-boot/audio.wav` now reports `envelope_corr=0.9965` at `lag_seconds=11.08` (`rms_ratio=1.1872`, `r=0.999999` sample-level cross-correlation; constant `+1.48 dB` Mednafen SCSP mixer scaling).
+- **Mednafen 2x2 crop fix & Astal Backup RAM verification**:
+  - Mednafen `-ss.correct_aspect 0` outputs exact 2x2 integer pixels pillarboxed inside `682x448` (`x=[22,662)`) or `704x448` (`x=[32,672)`). Added `build_crop_scale_filter()` in `tools/capture_mednafen.py` (`tools/test_capture_mednafen.py`) to crop before `scale=320:224:flags=neighbor`, cutting `APT.BIN` `sec-025` vs `f-000815` MAD from `19.62` down to `8.69` (`7.57` excluding Mednafen's top 8 blanked scanlines). `33/33` Python unit tests pass.
+  - Binary scan of all `work/disc/3S/*.BIN` confirms **zero** `BUP_Init`/`BUP_VECTOR` (`0x06000350`/`0x06000354`) calls in Astal (USA) (3S); both `astal` (`options-probe` `backup.bin`) and Mednafen `.bkr` retain clean formatted 32,768-byte images with `0` non-zero blocks after the header. Astal does not use Saturn internal Backup RAM.
+
 
 
 

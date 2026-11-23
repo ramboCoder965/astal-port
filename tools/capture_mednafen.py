@@ -75,6 +75,17 @@ def file_size(path):
         return 0
 
 
+def build_crop_scale_filter(width, height):
+    """Return an ffmpeg crop+scale filter for pillarboxed 2x2 Saturn captures, or None if already 320x224."""
+    if not width or not height or (width == 320 and height == 224):
+        return None
+    if width == 682 and height == 448:
+        return 'crop=640:448:22:0,scale=320:224:flags=neighbor'
+    if width == 704 and height == 448:
+        return 'crop=640:448:32:0,scale=320:224:flags=neighbor'
+    return 'scale=320:224:flags=neighbor'
+
+
 def run_capture(args):
     out_dir = Path(args.out).resolve()
     check_disk_space(out_dir, args.min_free_mb)
@@ -156,8 +167,9 @@ def run_capture(args):
         w = int(probe_info.get('width', 0) or 0)
         h = int(probe_info.get('height', 0) or 0)
         vf = f'fps={args.fps}'
-        if w and h and (w != 320 or h != 224):
-            vf += ',scale=320:224:flags=neighbor'
+        crop_scale = build_crop_scale_filter(w, h)
+        if crop_scale:
+            vf += f',{crop_scale}'
         subprocess.run(
             ['ffmpeg', '-y', '-v', 'error', '-i', str(mov_path), '-vf', vf,
              str(frames_dir / 'sec-%03d.png')],

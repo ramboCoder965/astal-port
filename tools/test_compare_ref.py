@@ -63,6 +63,36 @@ class CompareRefTests(unittest.TestCase):
             self.assertAlmostEqual(res['lag_seconds'], 0.8, delta=0.05)
             self.assertAlmostEqual(res['rms_ratio'], 1.0, delta=0.02)
 
+    def test_align_audio_handles_partial_tail_overlap(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            rate = 1000
+            # Candidate: 0.2s silence, then 3.0s modulated signal
+            cand = []
+            for i in range(3200):
+                if i < 200:
+                    amp = 0
+                else:
+                    t = (i - 200) / rate
+                    amp = int(9000 * math.sin(2 * math.pi * 60 * t) * (0.3 + 0.7 * (t / 3.0)))
+                cand.extend((amp, amp))
+            # Reference: 2.0s silence, then only the first 1.5s of candidate's active signal (lag = +1.8s)
+            ref = [0] * (2000 * 2) + cand[200 * 2:1700 * 2]
+
+            cand_pcm = d / 'cand.pcm'
+            cand_pcm.write_bytes(struct.pack(f'<{len(cand)}h', *cand))
+
+            ref_wav = d / 'ref.wav'
+            with wave.open(str(ref_wav), 'wb') as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(rate)
+                wf.writeframes(struct.pack(f'<{len(ref)}h', *ref))
+
+            res = compare_ref.align_audio(ref_wav, cand_pcm, cand_rate=rate, window_ms=20)
+            self.assertGreater(res['envelope_corr'], 0.99)
+            self.assertAlmostEqual(res['lag_seconds'], 1.8, delta=0.05)
+
 
 if __name__ == '__main__':
     unittest.main()
