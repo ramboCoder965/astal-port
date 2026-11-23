@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Synthetic VDP1/VDP2 video unit tests (Software vs GPU). No disc, BIOS, game bytes, or audio device.
+#include "../third_party/eval/satrecomp/video/gpu.h"
+#include "../third_party/eval/satrecomp/video/renderer.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+
+using satrecomp::video::Gpu;
+using satrecomp::video::Memory;
+using satrecomp::video::Renderer;
+
+constexpr uint32_t kWidth = 320;
+constexpr uint32_t kHeight = 224;
+
+void require(bool cond, const char *msg) {
+    if (!cond) {
+        throw std::runtime_error(msg);
+    }
+}
+
+void writeBe16(uint8_t *buf, uint32_t addr, uint16_t val) {
+    buf[addr] = static_cast<uint8_t>(val >> 8);
+    buf[addr + 1] = static_cast<uint8_t>(val & 0xFF);
+}
+
+struct Rgb {
+    int r, g, b;
+};
+
+Rgb unpackPixel(uint32_t px) {
+    return {static_cast<int>(px & 0xFFu), static_cast<int>((px >> 8) & 0xFFu), static_cast<int>((px >> 16) & 0xFFu)};
+}
+
+// Convert Saturn 15-bit BGR555 (5-bit per channel) to 8-bit using satrecomp's << 3 rule.
+uint16_t bgr555(int r5, int g5, int b5, bool msb = false) {
+    return static_cast<uint16_t>((msb ? 0x8000u : 0u) | ((b5 & 31) << 10) | ((g5 & 31) << 5) | (r5 & 31));
+}
+
+struct VideoFixture {
+    std::vector<uint8_t> vram1 = std::vector<uint8_t>(0x80000, 0);
+    std::vector<uint8_t> fb0 = std::vector<uint8_t>(0x40000, 0);
+    std::vector<uint8_t> fb1 = std::vector<uint8_t>(0x40000, 0);
+    std::vector<uint8_t> vram2 = std::vector<uint8_t>(0x80000, 0);
+    std::vector<uint8_t> cram = std::vector<uint8_t>(0x1000, 0);
+    Memory mem{};
+
+    VideoFixture() {
+        mem.vram1 = vram1.data();
+        mem.fb[0] = fb0.data();
+        mem.fb[1] = fb1.data();
+        mem.vram2 = vram2.data();
+        mem.cram = cram.data();
+    }
+
+    void clear() {
+        std::fill(vram1.begin(), vram1.end(), 0);
+        std::fill(fb0.begin(), fb0.end(), 0);
+        std::fill(fb1.begin(), fb1.end(), 0);
+        std::fill(vram2.begin(), vram2.end(), 0);
+        std::fill(cram.begin(), cram.end(), 0);
+    }
+
+    void setCram(uint32_t index, uint16_t rgb555) {
+        writeBe16(cram.data(), (index * 2u) & 0xFFEu, rgb555);
+    }
+
+    void writeVdp1Cmd(uint32_t index, const uint16_t words[16]) {
+        const uint32_t base = index * 32u;
+        for (uint32_t i = 0; i < 16; i++) {
+            writeBe16(vram1.data(), base + i * 2u, words[i]);
+        }
+    }
+
+    void writeEndCmd(uint32_t index) {
+        const uint16_t end[16] = {0x8000};
+        writeVdp1Cmd(index, end);
+    }
+};
+
+struct DualRunner {
+    SDL_GPUDevice *device = nullptr;
+    bool gpuReady = false;
+
+    explicit DualRunner(bool allowNoGpu) {
+        if (!SDL_Init(SDL_INIT_VIDEO)) {
+            if (allowNoGpu) {
+                return;
+            }
+            throw std::runtime_error(std::string("SDL_Init(SDL_INIT_VIDEO) failed: ") + SDL_GetError());
+        }
+        device = satrecomp::video::CreateDevice(false);
+        if (!device && !allowNoGpu) {
+            throw std::runtime_error(std::string("satrecomp::video::CreateDevice failed: ") + SDL_GetError());
+        }
+        gpuReady = (device != nullptr);
+    }
+
+    ~DualRunner() {
+        if (device) {
+            SDL_DestroyGPUDevice(device);
+        }
+        SDL_Quit();
+    }
+
+    template <typename SetupFn>
+    void renderBoth(VideoFixture &fix, uint32_t cmdCount, SetupFn &&setup,
+                    std::vector<uint32_t> &swOut, std::vector<uint32_t> &gpuOut) {
+        // Software pass
+        {
+            std::fill(fix.fb0.begin(), fix.fb0.end(), 0);
+            std::fill(fix.fb1.begin(), fix.fb1.end(), 0);
+            Renderer r(fix.mem);
+            r.Reset(true);
+            r.SetMode(Renderer::Mode::Software, [&](uint32_t *px, uint32_t w, uint32_t h) {
+                swOut.assign(px, px + static_cast<size_t>(w) * h);
+            });
+            r.WriteVdp1Reg(0x00, 0x0000); // TVMR
+            r.WriteVdp1Reg(0x02, 0x0003); // FBCR: manual swap
+            r.WriteVdp1Reg(0x04, 0x0000); // PTMR
+            r.WriteVdp1Reg(0x06, 0x0000); // EWDR
+            r.WriteVdp1Reg(0x08, 0x0000); // EWLR
+            r.WriteVdp1Reg(0x0A, ((320u / 8u) << 9) | 224u); // EWRR
+            setup(r);
+            r.SetResolution(kWidth, kHeight, false);
+            r.SetField(false);
+            r.LatchDisplayMode();
+            r.BeginFrame();
+            r.EraseFramebuffer(0);
+            if (cmdCount > 0) {
+                r.BeginDrawing();
+                for (uint32_t i = 0; i < cmdCount; i++) {
+                    r.DrawCommand(i * 32u);
+                }
+                r.EndDrawing();
+                r.SwapFramebuffer();
+            } else {
+                r.SwapFramebuffer();
+            }
+            for (uint32_t y = 0; y < kHeight; y++) {
+                r.RenderLine(y);
+            }
+            r.EndFrame();
+        }
+
+        if (!gpuReady) {
+            gpuOut = swOut;
+            return;
+        }
+
+        // GPU pass
+        {
+            Gpu gpu;
+            require(gpu.Init(device), "Gpu::Init failed");
+            gpu.SetScale(1);
+            gpu.SetOutputSize(kWidth, kHeight);
+
+            Renderer r(fix.mem);
+            r.Reset(true);
+            r.SetMode(Renderer::Mode::Gpu, nullptr);
+            r.SetGpuFrameCallback([&](const satrecomp::video::Frame &frame) {
+                gpu.Draw(frame);
+                require(gpu.Read(gpuOut), "Gpu::Read failed");
+            });
+            r.WriteVdp1Reg(0x00, 0x0000);
+            r.WriteVdp1Reg(0x02, 0x0003);
+            r.WriteVdp1Reg(0x04, 0x0000);
+            r.WriteVdp1Reg(0x06, 0x0000);
+            r.WriteVdp1Reg(0x08, 0x0000);
+            r.WriteVdp1Reg(0x0A, ((320u / 8u) << 9) | 224u);
+            setup(r);
+            r.SetResolution(kWidth, kHeight, false);
+            r.SetField(false);
+            r.LatchDisplayMode();
+            r.BeginFrame();
+            r.EraseFramebuffer(0);
+            if (cmdCount > 0) {
+                r.BeginDrawing();
+                for (uint32_t i = 0; i < cmdCount; i++) {
+                    r.DrawCommand(i * 32u);
+                }
+                r.EndDrawing();
+                r.SwapFramebuffer();
+            } else {
+                r.SwapFramebuffer();
+            }
+            for (uint32_t y = 0; y < kHeight; y++) {
+                r.RenderLine(y);
+            }
+            r.EndFrame();
+            gpu.Shutdown();
+        }
+    }
+};
+
+void checkMaxDelta(const std::vector<uint32_t> &a, const std::vector<uint32_t> &b, int limit, const char *ctx) {
+    require(a.size() == kWidth * kHeight && b.size() == kWidth * kHeight, "Unexpected framebuffer dimensions");
+    int worst = 0;
+    for (size_t i = 0; i < a.size(); i++) {
+        const Rgb pa = unpackPixel(a[i]);
+        const Rgb pb = unpackPixel(b[i]);
+        worst = std::max({worst, std::abs(pa.r - pb.r), std::abs(pa.g - pb.g), std::abs(pa.b - pb.b)});
+    }
+    if (worst > limit) {
+        std::cerr << ctx << ": max channel delta " << worst << " exceeded limit " << limit << "\n";
+        throw std::runtime_error(ctx);
+    }
+}
+
+void setupNbg0Bitmap(Renderer &r, uint16_t ramctl, uint16_t ccctl) {
+    r.WriteVdp2Reg(0x00, 0x8000); // TVMD: DISP=1, 320x224 normal
+    r.WriteVdp2Reg(0x0E, ramctl); // RAMCTL
+    r.WriteVdp2Reg(0x10, 0x4444); // CYCA0L: NBG0 character/bitmap
+    r.WriteVdp2Reg(0x12, 0x4444); // CYCA0U
+    r.WriteVdp2Reg(0x20, 0x0001); // BGON: NBG0 on
+    r.WriteVdp2Reg(0x28, 0x0012); // CHCTLA: NBG0 bitmap 256-col 512x256
+    r.WriteVdp2Reg(0x3C, 0x0000); // MPOFN: NBG0 bitmap at 0x00000
+    r.WriteVdp2Reg(0x78, 0x0001); // ZMXIN0: 1.0x horizontal zoom
+    r.WriteVdp2Reg(0x7C, 0x0001); // ZMYIN0: 1.0x vertical zoom
+    r.WriteVdp2Reg(0xEC, ccctl);  // CCCTL
+    r.WriteVdp2Reg(0xF8, 0x0004); // PRINA: NBG0 pri 4
+}
+
+// 1. VDP2 Gradation (BOKEN/BOKN) + CRMD==0 hardware gate (R31 accuracy)
+void testGradationAndCrmdGate(DualRunner &runner) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(31, 0, 0)); // red (248, 0, 0)
+    fix.setCram(2, bgr555(0, 0, 31)); // blue (0, 0, 248)
+    for (uint32_t y = 0; y < kHeight; y++) {
+        for (uint32_t x = 0; x < 512; x++) {
+            fix.vram2[y * 512u + x] = (x < 100) ? 1u : 2u;
+        }
+    }
+
+    // 1a: CRMD=0, BOKEN=1, BOKN=2 (NBG0) -> gradation MUST blur at x=100,101
+    std::vector<uint32_t> swOn, gpuOn;
+    runner.renderBoth(
+        fix, 0,
+        [](Renderer &r) {
+            setupNbg0Bitmap(r, 0x0000, 0xA000); // CRMD=0, BOKEN=1, BOKN=2 (NBG0)
+        },
+        swOn, gpuOn);
+    checkMaxDelta(swOn, gpuOn, 1, "Gradation CRMD=0 SW vs GPU");
+    // At x=100: (2*blue + red + red)/4 = (124, 0, 124)
+    const Rgb px100 = unpackPixel(swOn[10u * kWidth + 100u]);
+    const Rgb px101 = unpackPixel(swOn[10u * kWidth + 101u]);
+    require(std::abs(px100.r - 124) <= 1 && std::abs(px100.b - 124) <= 1, "Gradation x=100 did not blend 50/50");
+    require(std::abs(px101.r - 62) <= 1 && std::abs(px101.b - 186) <= 1, "Gradation x=101 did not blend 25/75");
+
+    // 1b: CRMD=1 (like R31.BIN RAMCTL=0x130E), BOKEN=1 -> hardware disables gradation!
+    std::vector<uint32_t> swCrmd1, gpuCrmd1;
+    runner.renderBoth(
+        fix, 0,
+        [](Renderer &r) {
+            setupNbg0Bitmap(r, 0x1000, 0xA000); // CRMD=1, BOKEN=1, BOKN=2
+        },
+        swCrmd1, gpuCrmd1);
+    checkMaxDelta(swCrmd1, gpuCrmd1, 0, "Gradation CRMD=1 SW vs GPU");
+    const Rgb raw100 = unpackPixel(swCrmd1[10u * kWidth + 100u]);
+    require(raw100.r == 0 && raw100.b == 248, "CRMD=1 erroneously applied gradation blur");
+}
+
+// 2. VDP1 13-bit signed edge-delta wrapping (R64 cmd 00100 regression guard)
+void testVdp1EdgeWrap(DualRunner &runner) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(0, 31, 0)); // green
+    fix.setCram(2, bgr555(0, 0, 31)); // blue
+    // Put solid 8x8 pattern at VRAM1 0x10000 (idx 1) and 0x10100 (idx 2)
+    std::fill(fix.vram1.begin() + 0x10000, fix.vram1.begin() + 0x10020, 0x11u);
+    std::fill(fix.vram1.begin() + 0x10100, fix.vram1.begin() + 0x10120, 0x22u);
+
+    // cmd 0: system clip 319,223
+    const uint16_t sysClip[16] = {0x0009, 0, 0, 0, 0, 0, 0, 0, 0, 0, 319, 223};
+    // cmd 1: wrapped scaled sprite (dy = 1724 - (-2814) = 4538 -> sign_extend<13> = -3654 -> offscreen)
+    const uint16_t wrapped[16] = {
+        0x0001, 0, 0x0080, 0x0000, 0x10100 / 8, (1u << 8) | 8u,
+        static_cast<uint16_t>(static_cast<int16_t>(-1668) & 0x1FFF),
+        static_cast<uint16_t>(static_cast<int16_t>(-2814) & 0x1FFF),
+        0, 0, 2869, 1724,
+    };
+    // cmd 2: normal 8x8 sprite at (20, 20)
+    const uint16_t control[16] = {0x0000, 0, 0x0080, 0x0000, 0x10000 / 8, (1u << 8) | 8u, 20, 20};
+    fix.writeVdp1Cmd(0, sysClip);
+    fix.writeVdp1Cmd(1, wrapped);
+    fix.writeVdp1Cmd(2, control);
+    fix.writeEndCmd(3);
+
+    std::vector<uint32_t> swOut, gpuOut;
+    runner.renderBoth(
+        fix, 3,
+        [](Renderer &r) {
+            r.WriteVdp2Reg(0x00, 0x8000);
+            r.WriteVdp2Reg(0x0E, 0x0000);
+            r.WriteVdp2Reg(0xF0, 0x0505); // PRISA: sprite pri 5
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 0, "VDP1 13-bit edge wrap SW vs GPU");
+    const Rgb bg = unpackPixel(gpuOut[10u * kWidth + 10u]);
+    const Rgb fg = unpackPixel(gpuOut[22u * kWidth + 22u]);
+    require(bg.r == 0 && bg.g == 0 && bg.b == 0, "Wrapped VDP1 sprite leaked pixels on screen");
+    require(fg.g == 248 && fg.b == 0, "Control VDP1 sprite missing");
+}
+
+// 3. GPU BG sprite-window cutout (R64 sprite window guard)
+void testBgSpriteWindow(DualRunner &runner) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(31, 0, 0)); // NBG0 red
+    fix.setCram(2, bgr555(0, 31, 0)); // sprite green
+    for (uint32_t y = 0; y < kHeight; y++) {
+        std::fill_n(&fix.vram2[y * 512u], 320, 1u);
+    }
+    // Sprite texture at 0x10000: 16x16 palette idx 2
+    std::fill(fix.vram1.begin() + 0x10000, fix.vram1.begin() + 0x10080, 0x22u);
+
+    const uint16_t sysClip[16] = {0x0009, 0, 0, 0, 0, 0, 0, 0, 0, 0, 319, 223};
+    // Type 2 sprite format: bit 15 is shadow/window bit! CMDCOLR = 0x8000 sets MSB=1 on sprite pixels.
+    const uint16_t winSprite[16] = {0x0000, 0, 0x0080, 0x8000, 0x10000 / 8, (2u << 8) | 16u, 40, 40};
+    fix.writeVdp1Cmd(0, sysClip);
+    fix.writeVdp1Cmd(1, winSprite);
+    fix.writeEndCmd(2);
+
+    // WCTLA=0x0020 enables sprite window (bit 5) for NBG0 (inverted=false -> cut where shadowBit==1).
+    // SPCTL=0x0012 (type 2, useSpriteWindow=1); WCTLC=0x2000 (spriteWindowEnabled=1).
+    std::vector<uint32_t> swOut, gpuOut;
+    runner.renderBoth(
+        fix, 2,
+        [](Renderer &r) {
+            setupNbg0Bitmap(r, 0x0000, 0x0000);
+            r.WriteVdp2Reg(0xD0, 0x0020); // WCTLA: NBG0 sprite window enabled
+            r.WriteVdp2Reg(0xD4, 0x2000); // WCTLC: sprite window enable
+            r.WriteVdp2Reg(0xE0, 0x0012); // SPCTL: type 2, useSpriteWindow=1
+            r.WriteVdp2Reg(0xF0, 0x0101); // sprite pri 1 (below NBG0 pri 4)
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 0, "BG sprite-window cutout SW vs GPU");
+    const Rgb inside = unpackPixel(gpuOut[45u * kWidth + 45u]);
+    const Rgb outside = unpackPixel(gpuOut[10u * kWidth + 10u]);
+    // Inside sprite window: NBG0 (248,0,0) is cut out, revealing back screen (vram2[0..1]=0x0101 -> (8,64,0)).
+    require(inside.r == 8 && inside.g == 64 && inside.b == 0, "NBG0 was not cut out inside sprite window");
+    require(outside.r == 248 && outside.g == 0, "NBG0 was erroneously cut out outside sprite window");
+}
+
+// 4. VDP2 SFCCMD (CRAM bit 15) + post-CC colour offset (R12/R22 accuracy)
+void testSpecialCcAndPostCcOffset(DualRunner &runner) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(0, 0, 20, false)); // NBG0 entry 1: MSB=0 (no CC)
+    fix.setCram(2, bgr555(0, 0, 20, true));  // NBG0 entry 2: MSB=1 (CC enabled)
+    fix.setCram(3, bgr555(20, 0, 0, false)); // NBG1 entry 3: red backdrop
+    for (uint32_t y = 0; y < kHeight; y++) {
+        for (uint32_t x = 0; x < 320; x++) {
+            fix.vram2[y * 512u + x] = (x < 160) ? 1u : 2u;
+            fix.vram2[0x40000u + y * 512u + x] = 3u;
+        }
+    }
+
+    std::vector<uint32_t> swOut, gpuOut;
+    runner.renderBoth(
+        fix, 0,
+        [](Renderer &r) {
+            r.WriteVdp2Reg(0x00, 0x8000);
+            r.WriteVdp2Reg(0x0E, 0x0000);
+            r.WriteVdp2Reg(0x10, 0x4444); // CYCA0L: NBG0
+            r.WriteVdp2Reg(0x12, 0x4444);
+            r.WriteVdp2Reg(0x18, 0x5555); // CYCB0L: NBG1
+            r.WriteVdp2Reg(0x1A, 0x5555);
+            r.WriteVdp2Reg(0x20, 0x0003); // BGON: NBG0 + NBG1
+            r.WriteVdp2Reg(0x28, 0x1212); // CHCTLA: NBG0 & NBG1 256-col bitmaps
+            r.WriteVdp2Reg(0x3C, 0x0020); // MPOFN: NBG0=0x00000, NBG1=0x40000
+            r.WriteVdp2Reg(0x78, 0x0001); // ZMXIN0: 1.0x
+            r.WriteVdp2Reg(0x7C, 0x0001); // ZMYIN0: 1.0x
+            r.WriteVdp2Reg(0x88, 0x0001); // ZMXIN1: 1.0x
+            r.WriteVdp2Reg(0x8C, 0x0001); // ZMYIN1: 1.0x
+            r.WriteVdp2Reg(0xEC, 0x0001); // CCCTL: NBG0 CC on
+            r.WriteVdp2Reg(0xEE, 0x0003); // SFCCMD: N0CCMD=3 (CRAM bit 15)
+            r.WriteVdp2Reg(0xF8, 0x0204); // PRINA: NBG0=4, NBG1=2
+            r.WriteVdp2Reg(0x108, 0x0010); // CCRNA: NBG0 ratio = 16/32 (50%)
+            r.WriteVdp2Reg(0x110, 0x0001); // CLOFEN: NBG0 color offset A
+            r.WriteVdp2Reg(0x114, 15);     // COAR: +15 red (post-CC)
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 1, "SFCCMD + post-CC offset SW vs GPU");
+    const Rgb noCc = unpackPixel(gpuOut[10u * kWidth + 50u]);
+    const Rgb withCc = unpackPixel(gpuOut[10u * kWidth + 200u]);
+    // Entry 1 (no CC): blue=(0,0,160) + offset(+15,0,0) -> (15, 0, 160)
+    require(noCc.r == 15 && noCc.b == 160, "SFCCMD MSB=0 pixel blended unexpectedly");
+    // Entry 2 (CC 50% with red(160,0,0)): (80,0,80) + offset(+15,0,0) -> (95, 0, 80)
+    require(std::abs(withCc.r - 95) <= 1 && std::abs(withCc.b - 80) <= 1, "SFCCMD MSB=1 or post-CC offset mismatch");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    bool allowNoGpu = false;
+    for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--allow-no-gpu") == 0) {
+            allowNoGpu = true;
+        }
+    }
+    try {
+        DualRunner runner(allowNoGpu);
+        testGradationAndCrmdGate(runner);
+        testVdp1EdgeWrap(runner);
+        testBgSpriteWindow(runner);
+        testSpecialCcAndPostCcOffset(runner);
+        std::cout << "runtime_video: 4/4 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
+        return 0;
+    } catch (const std::exception &ex) {
+        std::cerr << "runtime_video: FAIL: " << ex.what() << "\n";
+        return 1;
+    }
+}

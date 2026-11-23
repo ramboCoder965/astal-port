@@ -7,9 +7,33 @@ import shlex
 import subprocess
 
 
+def build_and_run(root, build, link, core, flags, output_index, source_name, exe_stem,
+                  wine=None, wine_prefix=None, video_driver='dummy', extra_args=()):
+    destination = build / (f'{exe_stem}.exe' if wine else exe_stem)
+    command = [link[0], *flags, '-std=c++20', '-DSATRECOMP_OWN_MACHINE',
+               '-I' + str(root / 'third_party/eval/satrecomp/runtime'),
+               str(root / 'tests' / source_name), str(root / 'third_party/eval/satrecomp/runtime/no_blocks.cpp'),
+               str(root / 'third_party/eval/satrecomp/runtime/no_game.cpp'),
+               *core, '-o', str(destination), *link[output_index + 2:]]
+    subprocess.run(command, cwd=build, check=True)
+    environment = {key: value for key, value in os.environ.items() if not key.startswith('SATRECOMP_')}
+    for key in ('DISPLAY', 'WAYLAND_DISPLAY'):
+        environment.pop(key, None)
+    environment.update(SDL_AUDIO_DRIVER='dummy', SDL_VIDEO_DRIVER=video_driver)
+    if wine:
+        environment.update(WINEDEBUG='-all', WINEPREFIX=str(wine_prefix.resolve()),
+                           WINEDLLOVERRIDES='winemenubuilder.exe=d;winedbg.exe=d')
+        subprocess.run([str(wine.resolve()), str(destination), *extra_args], cwd=build, env=environment,
+                       timeout=60, check=True)
+    else:
+        subprocess.run([str(destination), *extra_args], env=environment, timeout=60, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, default=Path('build/astal-dev'))
+    parser.add_argument('--test', choices=('all', 'cd', 'video'), default='all')
+    parser.add_argument('--allow-no-gpu', action='store_true')
     parser.add_argument('--wine', type=Path)
     parser.add_argument('--wine-prefix', type=Path)
     args = parser.parse_args()
@@ -32,24 +56,13 @@ def main():
     if not core or any('/gen/' in item or '/port/' in item for item in core):
         raise RuntimeError('Unexpected runtime object selection')
     flags = [item for item in link[1:output] if item not in objects and not item.startswith('-Wl,--dependency-file=')]
-    destination = build / ('runtime_cd.exe' if args.wine else 'runtime_cd')
-    command = [link[0], *flags, '-std=c++20', '-DSATRECOMP_OWN_MACHINE',
-               '-I' + str(root / 'third_party/eval/satrecomp/runtime'),
-               str(root / 'tests/runtime_cd.cpp'), str(root / 'third_party/eval/satrecomp/runtime/no_blocks.cpp'),
-               str(root / 'third_party/eval/satrecomp/runtime/no_game.cpp'),
-               *core, '-o', str(destination), *link[output + 2:]]
-    subprocess.run(command, cwd=build, check=True)
-    environment = {key: value for key, value in os.environ.items() if not key.startswith('SATRECOMP_')}
-    for key in ('DISPLAY', 'WAYLAND_DISPLAY'):
-        environment.pop(key, None)
-    environment.update(SDL_AUDIO_DRIVER='dummy', SDL_VIDEO_DRIVER='dummy')
-    if args.wine:
-        environment.update(WINEDEBUG='-all', WINEPREFIX=str(args.wine_prefix.resolve()),
-                           WINEDLLOVERRIDES='winemenubuilder.exe=d;winedbg.exe=d')
-        subprocess.run([str(args.wine.resolve()), str(destination)], cwd=build, env=environment,
-                       timeout=60, check=True)
-    else:
-        subprocess.run([str(destination)], env=environment, timeout=60, check=True)
+    if args.test in ('all', 'cd'):
+        build_and_run(root, build, link, core, flags, output, 'runtime_cd.cpp', 'runtime_cd',
+                      wine=args.wine, wine_prefix=args.wine_prefix, video_driver='dummy')
+    if args.test in ('all', 'video'):
+        extra = ('--allow-no-gpu',) if args.allow_no_gpu else ()
+        build_and_run(root, build, link, core, flags, output, 'runtime_video.cpp', 'runtime_video',
+                      wine=args.wine, wine_prefix=args.wine_prefix, video_driver='offscreen', extra_args=extra)
 
 
 if __name__ == '__main__':
