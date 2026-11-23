@@ -150,3 +150,13 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   1. **Clean Windows machine**: Copy only `astal-windows-x86_64.zip` and `Astal (USA) (3S).cue` + `.bin` files to a clean Windows 10/11 PC (without MinGW/dev tools). Extract, run `astal.exe`, select the 3S `.cue` via the first-run dialog, and confirm it boots into gameplay with Direct3D 12 and sound.
   2. **Steam Deck (SteamOS)**: Extract the `ubuntu-22.04` CI `astal-linux-x86_64.tar.gz` archive on Steam Deck, add `./astal` as a Non-Steam Game, supply the 3S disc image, and confirm Vulkan rendering, native Deck controls, and `16:10` (`358x224`) / `4:3` scaling in Game Mode.
   3. **Verify `VISUAL TEST` is removed**: Confirm the temporary `VISUAL TEST` menu item is no longer shown on the title screen (`ASTAL_ENABLE_VISUAL_TEST 0`).
+
+## Milestone 9 — Optional Direct3D 11 Backend (Windows)
+
+- **Commands to run (on a real Windows 10/11 machine)**:
+  - Default Direct3D 12 (SDL GPU): `astal.exe --disc "Astal (USA) (3S).cue" --video gpu`
+  - Direct3D 11 backend: `astal.exe --disc "Astal (USA) (3S).cue" --video d3d11`
+  - Optional: compare `--video d3d11` against `--video gpu` in native `4:3`, `16:9` widescreen (`--widescreen`), `Integer` / `Fit (sharp-bilinear)` scaling, `High-res sprites & zoom`, VSync On/Off, fullscreen toggle (`F11`), and overlay/HUD display.
+- **What to look for**:
+  1. Confirm `--video d3d11` renders pixel-identically to `--video gpu` (D3D12) with smooth presentation, clean resizing/fullscreen switching, and working VSync toggle.
+  2. Confirm no artifacts on HUD overlays, in-game pause menu, widescreen action stages, or pillarboxed boss arenas/cutscenes.

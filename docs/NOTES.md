@@ -1281,3 +1281,17 @@ Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at
   - Verified applying all 15 patches in `tools/patches/` onto a fresh checkout of `satrecomp` at `b258214c29e12186ba85e4a8984a0407ea9d9479`. Caught and fixed two fresh-checkout blockers: removed the duplicate `coverage-writes` hunk from `tools/patches/satrecomp-per-user-backup.patch`, regenerated `tools/patches/satrecomp-zzzzz-frontend-disc-audio.patch` cleanly on top of the preceding 14 patches, added ordered `tools/patches/series`, updated `tools/setup_evaluation.sh` to apply patches in `series` order, and added a unit test verifying `series` matches `tools/patches/*.patch` (`46/46` Python unit tests PASS).
   - Verified on a fresh clone that all 15 patches apply cleanly and reproduce `third_party/eval/satrecomp` 100% byte-for-byte.
   - Post-release `tools/check_gpu_parity.py --suite core` (`ASTAL_ENABLE_VISUAL_TEST 0`) passes `4/4` (`r31`, `r64`, `r12`, `r22`).
+
+## Milestone 9 — Optional Direct3D 11 Backend (2026-11-23)
+
+- **Category**: `Renderer parity` (Windows-only Direct3D 11 presentation and VDP renderer backend behind the shared GPU renderer interface).
+- **Shader pipeline reuse**:
+  - Extended `third_party/eval/satrecomp/tools/gen_shaders.py` to compile all 5 shaders (`quad.vert`, `quad.frag`, `screen.vert`, `compose.frag`, `hud.frag`) to HLSL Shader Model 5.0 (`spirv-cross --hlsl --shader-model 50`) alongside SPIR-V and MSL, emitting `#ifdef _WIN32` `k_<name>_hlsl` strings in `video/shaders.inc`.
+- **Shared renderer interface & D3D11 backend (`tools/patches/satrecomp-zzzzzz-d3d11-backend.patch`)**:
+  - Added abstract `satrecomp::video::GpuBackend` in `video/gpu.h` (`class Gpu : public GpuBackend`, `port.gpu` typed as `GpuBackend *`), keeping all call sites in `port/main.cpp` and `port/frontend_sdl.cpp` backend-agnostic.
+  - Added Windows-only `video/gpu_d3d11.{h,cpp}` (`class GpuD3D11 final : public GpuBackend`), compiled and linked against `d3d11`, `dxgi`, and `d3dcompiler_47` on `WIN32`. Supports hardware D3D11 (`D3D_FEATURE_LEVEL_11_1`/`11_0`) with `D3D_DRIVER_TYPE_WARP` fallback for headless/CI runs, VDP1 RMW/MSB-only batching, VDP2 composition, `KeepSprites`/`PutSpritesBack`, `ApplyHud`, `SetOverlay`, `SetWindowLayer`, 2-pass sharp-bilinear presentation, `FitPicture` scaling/aspect modes, VSync toggle (`IDXGISwapChain::Present`), and clean `DetachWindow()` swapchain teardown.
+  - Selectable at launch via `--video d3d11` on Windows (returns a clear Windows-only error on Linux).
+- **Verification**:
+  - Added `tools/check_d3d11_parity.py` (+ `tools/test_check_d3d11_parity.py`): **10/10** cases (`boot`, `mode01-logo`, `mode03-bpt`, `r11-native` `320x224`, `r11-widescreen` `398x224`, `r11-highres-4x` `1280x896`, `r12`, `r22`, `r31`, `r64`) pass under Wine (`astal.exe --video d3d11`) vs Linux SDL_GPU (`astal --video gpu`) with **38/38** sampled PNGs and **20,700/20,700** per-frame hashes **100.00% bit-for-bit pixel-identical** (`0` diff pixels, `max_delta=0`).
+  - Verified on a fresh `satrecomp@b258214c` clone that all 16 patches in `tools/patches/series` apply cleanly and reproduce `third_party/eval/satrecomp` 100% byte-for-byte.
+  - Rebuilt both release archives (`tools/package_release.py --verify-disc-dir work/disc/3S`, `0` forbidden items), `47/47` Python unit tests pass, and `tools/check_runtime.py` passes (`runtime_cd`, `runtime_video 10/10`, `runtime_input 4/4`, `runtime_disc 10/10`).

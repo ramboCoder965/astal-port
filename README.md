@@ -50,7 +50,7 @@ cd astal-linux-x86_64
 Extract the zip archive and run `astal.exe`:
 
 - SDL 3.4.20 and zlib are statically linked into `astal.exe`; the required MinGW-w64 runtime DLLs (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`) are bundled alongside `astal.exe`.
-- Uses **Direct3D 12** by default (`--video gpu`); pass `--video software` for the software renderer.
+- Uses **Direct3D 12** by default (`--video gpu`); pass `--video d3d11` for the optional **Direct3D 11** backend, or `--video software` for the software renderer.
 
 ---
 
@@ -99,7 +99,7 @@ Every enhancement defaults to **Off** so the out-of-the-box experience matches o
 ### Useful Command-Line Options
 - `--disc <path>` — Launch with the specified `.cue` disc image
 - `--verify-disc <path>` — Verify a `.cue` disc image against Astal (USA) (3S) SHA-256 hashes and exit
-- `--video gpu|software` — Choose GPU (Vulkan/D3D12) or software renderer
+- `--video gpu|d3d11|software` — Choose SDL GPU (Vulkan/D3D12), Windows Direct3D 11 (`d3d11`), or software renderer
 - `--widescreen` / `--aspect 16:9|16:10|4:3` — Launch in widescreen
 - `--features key=val,...` — Override feature settings (e.g. `--features frame_rate=120,vsync=On`)
 - `--headless --mute --frames N --movie <path>` — Deterministic headless replay for testing
