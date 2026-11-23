@@ -3,7 +3,7 @@
 // Set ASTAL_ENABLE_VISUAL_TEST to 0 (or remove visual_test.{h,cpp}) before release.
 #pragma once
 
-#define ASTAL_ENABLE_VISUAL_TEST 1
+#define ASTAL_ENABLE_VISUAL_TEST 0
 
 namespace satrecomp {
 class Archive;

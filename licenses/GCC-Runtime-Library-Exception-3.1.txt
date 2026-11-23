@@ -1,0 +1,12 @@
+GCC RUNTIME LIBRARY EXCEPTION — Version 3.1, 31 March 2009
+
+The Windows release bundles the MinGW-w64 / GCC runtime libraries
+(libgcc_s_seh-1.dll, libstdc++-6.dll, and libwinpthread-1.dll).
+
+- libgcc_s_seh-1.dll and libstdc++-6.dll are part of the GNU Compiler
+  Collection (GCC) and are licensed under the GNU General Public License
+  version 3 (see LICENSE) with the GCC Runtime Library Exception version 3.1
+  (https://www.gnu.org/licenses/gcc-exception-3.1.en.html).
+- libwinpthread-1.dll is part of MinGW-w64 winpthreads and is licensed under
+  the MIT / BSD-3-Clause compatible MinGW-w64 winpthreads license
+  (https://www.mingw-w64.org/).

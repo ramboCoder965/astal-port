@@ -139,3 +139,14 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
      - `Japanese difficulty`: grants 5 life points on the HUD and unlimited continues.
      - `Skip opening logos`: skips `APT.BIN` and soft-reset `R91.BIN` straight to the title screen.
      - **Save states**: save and load a state in gameplay via the overlay menu (`Save state` / `Load state`) and confirm clean restoration.
+
+## Milestone 10 — Release Engineering, Clean-Machine & Steam Deck Checks
+
+- **Release archives built locally** (untracked under `work/release/`):
+  - Linux: `work/release/astal-linux-x86_64.tar.gz` (`./astal` wrapper script + stripped `bin/astal` + bundled `lib/libSDL3.so.0` + docs & `licenses/`).
+  - Windows: `work/release/astal-windows-x86_64.zip` (stripped `astal.exe` with static SDL3 & zlib + `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll` + docs & `licenses/`).
+  - Note: Local Linux archive was built on this host (`GLIBC_2.43`); for Steam Deck / SteamOS and older Linux distros, use the GitHub Actions `.github/workflows/ci.yml` `ubuntu-22.04` (`GLIBC_2.35`) release build artifact.
+- **What to check**:
+  1. **Clean Windows machine**: Copy only `astal-windows-x86_64.zip` and `Astal (USA) (3S).cue` + `.bin` files to a clean Windows 10/11 PC (without MinGW/dev tools). Extract, run `astal.exe`, select the 3S `.cue` via the first-run dialog, and confirm it boots into gameplay with Direct3D 12 and sound.
+  2. **Steam Deck (SteamOS)**: Extract the `ubuntu-22.04` CI `astal-linux-x86_64.tar.gz` archive on Steam Deck, add `./astal` as a Non-Steam Game, supply the 3S disc image, and confirm Vulkan rendering, native Deck controls, and `16:10` (`358x224`) / `4:3` scaling in Game Mode.
+  3. **Verify `VISUAL TEST` is removed**: Confirm the temporary `VISUAL TEST` menu item is no longer shown on the title screen (`ASTAL_ENABLE_VISUAL_TEST 0`).

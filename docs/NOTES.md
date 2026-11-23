@@ -1261,3 +1261,19 @@ Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at
 
 
 
+
+## Milestone 10 — Release Engineering (2026-11-23)
+
+- **Pre-release cleanup**: Set `ASTAL_ENABLE_VISUAL_TEST 0` in `games/astal/src/visual_test.h` and rebuilt both Linux (`build/astal-dev/astal`) and Windows (`build/astal-windows/astal.exe`).
+- **Release documentation & licenses**:
+  - Added root `README.md` covering supported `Astal (USA) (3S)` disc SHA-256 verification, first-run disc picker and CLI flags, Linux/Steam Deck/Windows instructions, all Display/Audio/Controls/Extras options (all enhancements default off), source build instructions, and GPL-3.0-only licensing.
+  - Updated `THIRD_PARTY_NOTICES.md` for release archives (preserving the private SCSP non-integration notice) and added verbatim component license texts under `licenses/` (`SDL3-zlib.txt`, `zlib.txt`, `libchdr-BSD-3-Clause.txt`, `GCC-Runtime-Library-Exception-3.1.txt`).
+- **Packaging & hygiene**:
+  - Added `tools/package_release.py` (with unit tests in `tools/test_package_release.py`) producing `work/release/astal-linux-x86_64.tar.gz` (`37,728,379` bytes, stripped `bin/astal`, bundled `lib/libSDL3.so.0`, portable `./astal` launcher script setting `LD_LIBRARY_PATH`) and `work/release/astal-windows-x86_64.zip` (`49,618,325` bytes, stripped `astal.exe` with static SDL 3.4.20 & zlib 1.3.1, bundled `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`), plus `work/release/SHA256SUMS.txt`.
+  - Both archives passed `tools/package_check.py --disc-dir work/disc/3S` (`clean=True`, `0` forbidden items).
+  - Noted via `objdump -T` that the local Linux host builds against `GLIBC_2.43`; `.github/workflows/ci.yml` builds Linux release artifacts on `ubuntu-22.04` (`GLIBC_2.35`) to ensure Steam Deck (SteamOS) and broad Linux distro compatibility.
+- **CI & Full Verification (`tools/ci_check.py`, `.github/workflows/ci.yml`)**:
+  - `45/45` Python unit tests pass (`unittest discover -s tools -p 'test_*.py'`).
+  - All C++ runtime tests pass (`runtime_cd`, `runtime_video 10/10 gpu=yes`, `runtime_input 4/4`, `runtime_disc 10/10`).
+  - Full `27/27` Linux + Wine movie suite passed (`boot`, `menu-start`, `gameplay-extended`, `mode01-logo`, `mode03-bpt`, `mode05-cpt`, `gameplay-probe`, `gameplay-2p-bird`, `mode07-autodemo`, `options-probe`, `stage-select`, `attract-cycle`, and all 15 `scenes-play/r12..r64`), with `0` interpreter fallbacks, `0` runtime warnings, clear code-write audits, and bit-exact per-frame hash parity between Linux and Wine.
+  - Clean-environment release archive acceptance passed on both `astal-linux-x86_64.tar.gz` (verified bundled `libSDL3.so.0` resolution via `ldd` under minimal `env`) and `astal-windows-x86_64.zip` (under Wine): both extracted into fresh temp directories with only the archive and 3S disc image reached Stage 1 gameplay (`menu-start.txt`, `1,800` frames, `218,973,713` recompiled blocks, `0` fallbacks, identical Linux/Wine final hash `1800 7d65adf76b5b32b2`).

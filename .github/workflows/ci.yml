@@ -1,0 +1,88 @@
+name: CI — Build, Test & Package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  python-and-hygiene:
+    name: Python unit tests & repo hygiene
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python test dependencies
+        run: python3 -m pip install pillow
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Verify repository contains no game or BIOS data
+        run: python3 tools/package_check.py games/ && python3 tools/package_check.py docs/
+
+  build-and-package:
+    name: Linux build, Windows cross-build & release packaging
+    needs: python-and-hygiene
+    # ubuntu-22.04 (glibc 2.35) ensures broad Linux and Steam Deck (SteamOS) compatibility.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux & MinGW-w64 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config python3 python3-pil \
+            mingw-w64 g++-mingw-w64-x86-64-posix zip unzip \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdrm-dev libgbm-dev \
+            libgl1-mesa-dev libvulkan-dev zlib1g-dev
+      - name: Fetch pinned toolkit & SDL3/zlib revisions and apply patches
+        run: ./tools/setup_evaluation.sh
+      - name: Build Linux port & run C++ runtime unit tests
+        env:
+          CMAKE_PREFIX_PATH: ${{ github.workspace }}/work/deps/SDL
+        run: |
+          make port
+          python3 tools/check_runtime.py --allow-no-gpu
+      - name: Cross-build Windows port (MinGW-w64 + static SDL3/zlib)
+        run: ./tools/build_windows.sh
+      - name: Package Linux tarball & Windows zip and verify zero game data
+        run: |
+          python3 tools/package_release.py --out-dir work/release
+          python3 tools/package_check.py work/release/astal-linux-x86_64.tar.gz
+          python3 tools/package_check.py work/release/astal-windows-x86_64.zip
+      - name: Upload release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: astal-release-archives
+          path: |
+            work/release/astal-linux-x86_64.tar.gz
+            work/release/astal-windows-x86_64.zip
+            work/release/SHA256SUMS.txt
+
+  movie-suite:
+    name: Full Linux & Wine movie check suite (self-hosted / disc-equipped runner)
+    needs: build-and-package
+    # Public GitHub runners have no copyrighted disc image or block database (Hard Rule 1).
+    # Runs automatically on self-hosted runners that provide ASTAL_DISC_PATH and ASTAL_BLOCKS_PATH.
+    if: ${{ vars.ASTAL_ENABLE_MOVIE_CI == 'true' }}
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with local block database and run full Linux + Wine movie suite
+        env:
+          CMAKE_PREFIX_PATH: ${{ github.workspace }}/work/deps/SDL
+        run: |
+          ./tools/setup_evaluation.sh
+          mkdir -p work/astal
+          cp "$ASTAL_BLOCKS_PATH" work/astal/blocks.txt
+          make port
+          ./tools/build_windows.sh
+          python3 tools/package_release.py --out-dir work/release
+          python3 tools/ci_check.py \
+            --suite full \
+            --disc "$ASTAL_DISC_PATH" \
+            --wine "${ASTAL_WINE:-wine64}" \
+            --wine-prefix "${ASTAL_WINE_PREFIX:-$HOME/.wine-astal-ci}" \
+            --check-archives
