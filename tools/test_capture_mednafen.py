@@ -3,7 +3,13 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from capture_mednafen import build_command, build_crop_scale_filter, check_disk_space, should_stop
+from capture_mednafen import (
+    build_command,
+    build_crop_scale_filter,
+    build_jump_cheats,
+    check_disk_space,
+    should_stop,
+)
 
 
 class CaptureMednafenTests(unittest.TestCase):
@@ -41,6 +47,23 @@ class CaptureMednafenTests(unittest.TestCase):
         self.assertEqual(build_crop_scale_filter(682, 448), 'crop=640:448:22:0,scale=320:224:flags=neighbor')
         self.assertEqual(build_crop_scale_filter(704, 448), 'crop=640:448:32:0,scale=320:224:flags=neighbor')
         self.assertEqual(build_crop_scale_filter(640, 480), 'scale=320:224:flags=neighbor')
+
+    def test_build_jump_cheats_generates_big_endian_two_line_entries(self):
+        self.assertIsNone(build_jump_cheats())
+        cht = build_jump_cheats(round_num=3, stage_num=1)
+        lines = cht.splitlines()
+        self.assertEqual(lines[0], '[5244769a766dc6904d11d897c87cf049]')
+        # 5 cheats -> 1 header + 5 * 2 lines = 11 lines, each cheat followed by an empty condition line
+        self.assertEqual(len(lines), 11)
+        self.assertIn('R A 2 B 0 060b028a 0009', lines[1])
+        self.assertEqual(lines[2], '')
+        self.assertIn('R A 2 B 0 060b028e 0009', lines[3])
+        self.assertEqual(lines[4], '')
+        self.assertIn('R A 2 B 0 060b02a8 e206', lines[5])
+        self.assertIn('R A 2 B 0 060dbb8a 0003', lines[7])
+        self.assertIn('R A 2 B 0 060dbb8c 0001', lines[9])
+        with self.assertRaises(ValueError):
+            build_jump_cheats(mode=12)
 
 
 if __name__ == '__main__':

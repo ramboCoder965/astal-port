@@ -1026,6 +1026,26 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - **Tier 2 (`tools/check_gpu_parity.py`, `work/astal/gpu-parity-cvg7owes/report.json`)**: `boot @600/@900` retains `MAD=0.0000` (`100.00% <= 8`), `r31 @2400` MAD improves from `0.4353` to **`0.2311`** (`99.48% <= 8`, locked SW SHA-256 `86abe3a58088835e5cb9b8e64c3baf08b84462a1375c021b29b14d56fc915a21`), `r12 @2400` MAD improves from `0.1056` to **`0.0397`** (`99.87% <= 8`), `r22 @2400` MAD improves to **`0.4053`** (`98.78% <= 8`), and `r64` passes (`@2400 1.1270`, `@3000 0.7147`, `@3600 0.5338`).
   - **Linux + Wine `boot.txt` 900f suite (`work/astal/coverage-boot-bg2n47hl/report.json`)**: All 6 runs (`interpreter`, `blocks`, `native-1..3`, `wine`) pass with `0` fallbacks, unchanged `hash_log_sha256=60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, and identical Linux/Wine PNGs.
 
+### Automated Hands-Free Mednafen Stage/Mode Jump (`build_jump_cheats`) & 100% Pixel-Exact Reference Verification
+
+- **Why earlier Mednafen `cheats/ss.cht` stage-jump probes failed**:
+  1. Mednafen's cheat parser reads **two lines per cheat** (line 1 = `%c %c %d %c %d %08x %16llx %n`, line 2 = condition line, empty when unconditional). Omitting the empty condition lines caused every even-numbered cheat line to be swallowed as a condition line (`3 cheats loaded` instead of `5`).
+  2. Mednafen's Saturn cheat memory callbacks (`CheatMemRead`/`CheatMemWrite`) operate on the big-endian SH-2 byte bus (`2 B`), not little-endian (`2 L`). Using `2 L` byte-swapped 16-bit instructions/values (`0x0002 -> 0x0200`).
+  3. Patching `kMode02OpeningIntro` (`0x060b028a = 0x0009` `nop` over `jsr @r2`, `0x060b028e = 0x0009` `nop` over `bra 0x060b0994`, and `0x060b02a8 = 0xe2XX` `mov #mode, r2`) plus `kRequestedRoundWord` (`0x060dbb8a`) and `kRequestedStageWord` (`0x060dbb8c`) allows `mode 00` and `APT.BIN` GFS loading to complete normally and then falls directly through `APT.BIN`'s normal exit path into any target mode/stage (`mode 06` for any of the 25 `R*.BIN` scenes, `mode 03` for `BPT.BIN` Cinepak, etc.) with **zero controller input**.
+- **Tooling (`tools/capture_mednafen.py`, `tools/test_capture_mednafen.py`)**:
+  - Added `build_jump_cheats(mode, round_num, stage_num)` and CLI flags `--jump-mode`, `--jump-round`, `--jump-stage`; `37/37` Python unit tests pass.
+- **Frame-locked full-frame (`320x224`) Mednafen Saturn reference results (`work/astal/m3-ref-mednafen-*/`)**:
+
+| Scene / Overlay | Mednafen Capture Dir | Sampled Seconds (`sec-022..026`) | Best `astal` Frames | `MAD` | Bit-for-Bit Exact Pixels (`diff == 0`) | `% Within 8` | Mean RGB Bias |
+|---|---|---|---|---|---|---|---|
+| `R11.BIN` (*Crystal Forest* Stage 1: god rays & shadow) | `work/astal/m3-ref-mednafen-r11/` | `sec-024..026` | `f-000701`, `761`, `821` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
+| `R12.BIN` (*Into the Darkness*: `SFCCMD` CRAM MSB light shafts) | `work/astal/m3-ref-mednafen-r12/` | `sec-023..026` | `f-000649`, `708`, `768`, `828` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
+| `R22.BIN` (*Volcanic Valley*: fire dragon & post-CC colour offset) | `work/astal/m3-ref-mednafen-r22/` | `sec-022..026` | `f-000614`, `674`, `733`, `793`, `853` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
+| `R64.BIN` (*Final Boss* Jerado) | `work/astal/m3-ref-mednafen-r64/` | `sec-022..026` | `f-000592`, `652`, `711`, `771`, `831` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
+| `BPT.BIN` (Mode 03 Cinepak anime intro video) | `work/astal/m3-ref-mednafen-bpt/` | `sec-022..025` | `f-000637`, `696`, `756`, `776` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
+| `R31.BIN` (*The River of Dreams*: `CRMD=1` gradation gate) | `work/astal/m3-ref-mednafen-r31-5be/` | `sec-022..026` | `f-000613`, `673`, `732`, `792`, `852` | **`0.0034`..`0.0075`** | **`99.56%`..`99.61%`** | **`100.00%`** | `[-0.002, 0.001, 0.001]` |
+| `APT.BIN` (Mode 02 opening artwork: `31:1` CC ratio) | `work/astal/m3-ref-mednafen-sl8/` | `sec-024..025` | `f-000739`, `799` | **`0.6268`..`1.0201`** | **`98.93%`..`99.29%`** | **`98.93%`..`99.29%`** | `[0.338, 0.415, 0.263]` |
+
 
 
 

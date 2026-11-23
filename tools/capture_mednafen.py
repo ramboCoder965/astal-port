@@ -12,6 +12,31 @@ import time
 
 
 ALLOWED_CODECS = ('cscd', 'png')
+ASTAL_3S_MEDNAFEN_ID = '5244769a766dc6904d11d897c87cf049'
+
+
+def build_jump_cheats(mode=None, round_num=None, stage_num=None):
+    """Build Mednafen ss.cht text for a hands-free post-boot jump via A0SYS kMode02OpeningIntro."""
+    if mode is None and (round_num is not None or stage_num is not None):
+        mode = 6
+    if mode is None:
+        return None
+    if not (0 <= int(mode) <= 9):
+        raise ValueError(f'Invalid Astal mode {mode!r}; expected 0..9')
+    entries = [
+        ('060b028a', '0009', 'Skip APT call'),
+        ('060b028e', '0009', 'Fallthrough to APT exit'),
+        ('060b02a8', f'e2{int(mode):02x}', f'Exit APT into mode {int(mode):02d}'),
+    ]
+    if round_num is not None:
+        entries.append(('060dbb8a', f'{int(round_num) & 0xFFFF:04x}', f'Round {int(round_num)}'))
+    if stage_num is not None:
+        entries.append(('060dbb8c', f'{int(stage_num) & 0xFFFF:04x}', f'Stage {int(stage_num)}'))
+    lines = [f'[{ASTAL_3S_MEDNAFEN_ID}]']
+    for addr, val, label in entries:
+        lines.append(f'R A 2 B 0 {addr} {val} {label}')
+        lines.append('')
+    return '\n'.join(lines) + '\n'
 
 
 def check_disk_space(path, min_free_mb):
@@ -94,6 +119,16 @@ def run_capture(args):
     frames_dir = out_dir / 'frames'
     mednafen_home.mkdir(exist_ok=True)
     frames_dir.mkdir(exist_ok=True)
+
+    cht_text = build_jump_cheats(
+        mode=getattr(args, 'jump_mode', None),
+        round_num=getattr(args, 'jump_round', None),
+        stage_num=getattr(args, 'jump_stage', None),
+    )
+    if cht_text is not None:
+        cht_dir = mednafen_home / 'cheats'
+        cht_dir.mkdir(exist_ok=True)
+        (cht_dir / 'ss.cht').write_text(cht_text)
 
     mov_path = out_dir / 'video.mov'
     wav_path = out_dir / 'audio.wav'
@@ -207,6 +242,12 @@ def main(argv=None):
     parser.add_argument('--min-free-mb', type=int, default=2048)
     parser.add_argument('--fps', type=float, default=1.0)
     parser.add_argument('--keep-mov', action='store_true')
+    parser.add_argument('--jump-mode', type=int, default=None,
+                        help='Optional hands-free post-boot jump mode (0..9; defaults to 6 if round/stage set)')
+    parser.add_argument('--jump-round', type=int, default=None,
+                        help='Optional hands-free mode-06 round number (060dbb8a)')
+    parser.add_argument('--jump-stage', type=int, default=None,
+                        help='Optional hands-free mode-06 stage number (060dbb8c)')
     args = parser.parse_args(argv)
     run_capture(args)
     return 0
