@@ -6,23 +6,25 @@ A native Windows and Linux port of **Astal** (Sega Saturn, USA `3S` pressing) bu
 
 ---
 
-## Supported Disc Image
+## Supported Disc Images
 
-Only **Astal (USA) (3S)** in BIN/CUE format is supported (its Track 1 data track matches 1S/2S, so both tracks are verified by SHA-256):
+All three USA pressings of **Astal (USA)** (`1S`, `2S`, and `3S`) are supported in 2-track BIN/CUE format (`.cue` + `.bin` files, or a `.zip` archive containing them). Track 1 (all game code and data) is byte-identical across `1S`, `2S`, and `3S`; both tracks are verified by SHA-256:
 
-| Track | Expected SHA-256 |
-|---|---|
-| Track 1 (Data) | `7a5292f0f1752adde56e469828476caa5d0f20201c0bc93449113e2e04acbea0` |
-| Track 2 (Audio) | `f183038bcb718d53055a2345ab6b169ce963d8fc3f3f39c8904c6cd8afa84e81` |
+| Pressing | Track | Expected SHA-256 |
+|---|---|---|
+| `1S` / `2S` / `3S` | Track 1 (Data, 615,464,304 B) | `7a5292f0f1752adde56e469828476caa5d0f20201c0bc93449113e2e04acbea0` |
+| `1S` | Track 2 (Audio, 21,344,400 B) | `acc51add11ebb6c00c5e301b328171de12a3b22419dc6e03320cc4c72cee5130` |
+| `2S` | Track 2 (Audio, 21,344,400 B) | `78ce7735aa40496b25f107b0fd8ff4bb894c109f06625e7cdad0a949ee0666bf` |
+| `3S` | Track 2 (Audio, 21,344,400 B) | `f183038bcb718d53055a2345ab6b169ce963d8fc3f3f39c8904c6cd8afa84e81` |
 
 ### Supplying Your Disc Image
 
-1. **First-run picker (recommended):** Launch `astal` (Linux) or `astal.exe` (Windows) with no arguments. A native OS file dialog prompts you to select `Astal (USA) (3S).cue`. Both tracks are verified against the SHA-256 hashes above, and the verified path is saved in your per-user `settings.ini` so future launches boot straight into the game.
+1. **First-run setup (recommended):** Launch `astal` (Linux) or `astal.exe` (Windows) with no arguments. A native OS file dialog prompts you to select your `Astal (USA)` `.cue` file or `.zip` archive (`1S`, `2S`, or `3S`). Both tracks are verified against the SHA-256 hashes above; if a `.zip` archive is selected, its `.cue`/`.bin` tracks are extracted automatically to `<user_data>/disc/Astal-USA-<pressing>/`. The verified `.cue` path is saved in your per-user `settings.ini` so future launches boot straight into the game.
 2. **Command-line flag:**
-   - Linux: `./astal --disc "/path/to/Astal (USA) (3S).cue"`
-   - Windows: `astal.exe --disc "C:\path\to\Astal (USA) (3S).cue"`
+   - Linux: `./astal --disc "/path/to/Astal (USA) (3S).cue"` (or `.zip`)
+   - Windows: `astal.exe --disc "C:\path\to\Astal (USA) (3S).cue"` (or `.zip`)
 3. **Standalone verification:**
-   - `./astal --verify-disc "/path/to/Astal (USA) (3S).cue"` (exits `0` on verified 3S, non-zero with a clear reason otherwise).
+   - `./astal --verify-disc "/path/to/Astal (USA) (1S).zip"` (exits `0` on verified `1S`/`2S`/`3S`, non-zero with a clear reason otherwise).
 
 Settings and save states are stored in your per-user folder:
 - **Linux / Steam Deck:** `~/.local/share/astal/settings.ini` (or `$XDG_DATA_HOME/astal/settings.ini`)

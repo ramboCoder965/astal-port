@@ -9,7 +9,7 @@ import sys
 import tarfile
 import zipfile
 
-from verify_disc import CANONICAL_3S_TRACKS
+from verify_disc import SUPPORTED_USA_PRESSINGS
 
 
 FORBIDDEN_EXTENSIONS = {'.cue', '.chd', '.iso', '.mdf', '.mds', '.bmp'}
@@ -21,8 +21,9 @@ SATURN_HEADER_MAGIC = b'SEGA SEGASATURN'
 
 def collect_disc_hashes(disc_dir):
     hashes = {}
-    for hash_val in CANONICAL_3S_TRACKS:
-        hashes[hash_val] = 'Astal (USA) (3S) disc track'
+    for pressing, (t1_hash, t2_hash) in SUPPORTED_USA_PRESSINGS.items():
+        hashes[t1_hash] = f'Astal (USA) ({pressing}) Track 1'
+        hashes[t2_hash] = f'Astal (USA) ({pressing}) Track 2'
     if disc_dir is not None:
         root = Path(disc_dir)
         for path in sorted(root.rglob('*')):

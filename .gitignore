@@ -4,6 +4,7 @@
 /generated/
 **/generated/
 /games/astal/recompiled/
+/games/*.zip
 # Evaluation checkouts are never vendored implicitly
 /third_party/eval/
 /emulator/

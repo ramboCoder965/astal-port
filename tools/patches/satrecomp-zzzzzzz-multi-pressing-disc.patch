@@ -1,0 +1,837 @@
+diff --git a/launcher/src/description.cpp b/launcher/src/description.cpp
+index 546953b..e4ece66 100644
+--- a/launcher/src/description.cpp
++++ b/launcher/src/description.cpp
+@@ -120,6 +120,12 @@ launcher::FileCheck check_disc(const std::string& path) {
+         check.message = "The file can't be opened.";
+         return check;
+     }
++    if (std::strcmp(LAUNCHER_DISC_PRODUCT, "MK-81019") == 0) {
++        const port::DiscVerifyResult verify = port::VerifyAstalDisc(path);
++        check.result = verify.ok ? Result::Good : Result::NotUsable;
++        check.message = verify.reason;
++        return check;
++    }
+     std::string ext = lower_extension(path);
+     if (ext == ".cue") {
+         const std::string data = first_track_of(path);
+@@ -137,12 +143,6 @@ launcher::FileCheck check_disc(const std::string& path) {
+         check.message = "This isn't a disc image. Choose the .chd or .cue file (or an .iso).";
+         return check;
+     }
+-    if (std::strcmp(LAUNCHER_DISC_PRODUCT, "MK-81019") == 0) {
+-        const port::DiscVerifyResult verify = port::VerifyAstal3SDisc(path);
+-        check.result = verify.ok ? Result::Good : Result::NotUsable;
+-        check.message = verify.reason;
+-        return check;
+-    }
+     char header[256];
+     if (!read_disc_header(path, header)) {
+         check.result = Result::NotUsable;
+diff --git a/port/disc_verify.h b/port/disc_verify.h
+index 52570c9..3103ac4 100644
+--- a/port/disc_verify.h
++++ b/port/disc_verify.h
+@@ -1,9 +1,12 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+-// Strict two-track SHA-256 verification for Astal (USA) (3S) disc images and settings.ini caching.
++// Two-track SHA-256 verification for Astal (USA) (1S / 2S / 3S) disc images (.cue or .zip)
++// and per-user settings.ini caching.
+ #pragma once
+ 
+ #include "../recomp-common/settings.h"
+ 
++#include <zlib.h>
++
+ #include <algorithm>
+ #include <array>
+ #include <cctype>
+@@ -20,13 +23,37 @@
+ 
+ namespace port {
+ 
+-inline constexpr uint64_t kAstal3STrack1Size = 615464304ull;
+-inline constexpr uint64_t kAstal3STrack2Size = 21344400ull;
+-inline constexpr const char *kAstal3STrack1Sha256 =
++struct AstalPressingSpec {
++    const char *name;
++    const char *track1Sha256;
++    const char *track2Sha256;
++    uint64_t track1Size;
++    uint64_t track2Size;
++};
++
++inline constexpr uint64_t kAstalTrack1Size = 615464304ull;
++inline constexpr uint64_t kAstalTrack2Size = 21344400ull;
++inline constexpr const char *kAstalTrack1Sha256 =
+     "7a5292f0f1752adde56e469828476caa5d0f20201c0bc93449113e2e04acbea0";
++
++inline constexpr const char *kAstal1STrack2Sha256 =
++    "acc51add11ebb6c00c5e301b328171de12a3b22419dc6e03320cc4c72cee5130";
++inline constexpr const char *kAstal2STrack2Sha256 =
++    "78ce7735aa40496b25f107b0fd8ff4bb894c109f06625e7cdad0a949ee0666bf";
+ inline constexpr const char *kAstal3STrack2Sha256 =
+     "f183038bcb718d53055a2345ab6b169ce963d8fc3f3f39c8904c6cd8afa84e81";
+ 
++// Backwards-compatible aliases
++inline constexpr uint64_t kAstal3STrack1Size = kAstalTrack1Size;
++inline constexpr uint64_t kAstal3STrack2Size = kAstalTrack2Size;
++inline constexpr const char *kAstal3STrack1Sha256 = kAstalTrack1Sha256;
++
++inline constexpr std::array<AstalPressingSpec, 3> kAstalUSAPressings = {{
++    {"1S", kAstalTrack1Sha256, kAstal1STrack2Sha256, kAstalTrack1Size, kAstalTrack2Size},
++    {"2S", kAstalTrack1Sha256, kAstal2STrack2Sha256, kAstalTrack1Size, kAstalTrack2Size},
++    {"3S", kAstalTrack1Sha256, kAstal3STrack2Sha256, kAstalTrack1Size, kAstalTrack2Size},
++}};
++
+ // Standard FIPS 180-4 SHA-256 (zero external dependencies).
+ class Sha256 {
+ public:
+@@ -178,6 +205,8 @@ private:
+ 
+ struct DiscVerifyResult {
+     bool ok = false;
++    std::string pressing;        // "1S", "2S", or "3S" when verified
++    std::string resolvedCuePath; // .cue path to open (may be extracted from .zip)
+     std::string reason;
+     std::string track1Sha256;
+     std::string track2Sha256;
+@@ -187,15 +216,202 @@ struct DiscVerifyResult {
+     int64_t track2Mtime = 0;
+ };
+ 
+-inline bool ParseCueTrackPaths(const std::filesystem::path &cuePath,
+-                               std::vector<std::filesystem::path> &outTracks) {
+-    outTracks.clear();
+-    std::ifstream cue(cuePath);
+-    if (!cue) {
++namespace detail {
++
++inline uint16_t ReadLE16(const uint8_t *p) {
++    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
++}
++
++inline uint32_t ReadLE32(const uint8_t *p) {
++    return static_cast<uint32_t>(p[0]) |
++           (static_cast<uint32_t>(p[1]) << 8) |
++           (static_cast<uint32_t>(p[2]) << 16) |
++           (static_cast<uint32_t>(p[3]) << 24);
++}
++
++inline bool Seek64(FILE *f, int64_t offset, int whence) {
++#ifdef _WIN32
++    return _fseeki64(f, offset, whence) == 0;
++#else
++    return fseeko(f, static_cast<off_t>(offset), whence) == 0;
++#endif
++}
++
++inline int64_t Tell64(FILE *f) {
++#ifdef _WIN32
++    return _ftelli64(f);
++#else
++    return static_cast<int64_t>(ftello(f));
++#endif
++}
++
++inline std::string LowerExt(const std::filesystem::path &p) {
++    std::string ext = p.extension().string();
++    for (char &ch : ext) {
++        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
++    }
++    return ext;
++}
++
++inline bool IsSafeZipEntryName(const std::string &name) {
++    if (name.empty() || name[0] == '/' || name[0] == '\\') {
++        return false;
++    }
++    if (name.find("..") != std::string::npos || name.find(':') != std::string::npos) {
++        return false;
++    }
++    return true;
++}
++
++struct ZipEntry {
++    std::string name;
++    uint16_t method = 0;
++    uint32_t compSize = 0;
++    uint32_t uncompSize = 0;
++    uint32_t localHeaderOffset = 0;
++};
++
++inline bool ReadZipDirectory(FILE *f, std::vector<ZipEntry> &outEntries) {
++    outEntries.clear();
++    if (!Seek64(f, 0, SEEK_END)) {
++        return false;
++    }
++    const int64_t fileSize = Tell64(f);
++    if (fileSize < 22) {
+         return false;
+     }
++    const size_t tailSize = static_cast<size_t>(std::min<int64_t>(fileSize, 65557));
++    if (!Seek64(f, fileSize - static_cast<int64_t>(tailSize), SEEK_SET)) {
++        return false;
++    }
++    std::vector<uint8_t> tail(tailSize);
++    if (std::fread(tail.data(), 1, tailSize, f) != tailSize) {
++        return false;
++    }
++    // Find End of Central Directory signature 0x06054b50 from the end
++    int64_t eocdPos = -1;
++    for (int64_t i = static_cast<int64_t>(tailSize) - 22; i >= 0; i--) {
++        if (ReadLE32(tail.data() + i) == 0x06054b50u) {
++            eocdPos = i;
++            break;
++        }
++    }
++    if (eocdPos < 0) {
++        return false;
++    }
++    const uint16_t totalEntries = ReadLE16(tail.data() + eocdPos + 10);
++    const uint32_t cdSize = ReadLE32(tail.data() + eocdPos + 12);
++    const uint32_t cdOffset = ReadLE32(tail.data() + eocdPos + 16);
++    if (static_cast<int64_t>(cdOffset) + static_cast<int64_t>(cdSize) > fileSize) {
++        return false;
++    }
++    std::vector<uint8_t> cd(cdSize);
++    if (!Seek64(f, static_cast<int64_t>(cdOffset), SEEK_SET) || std::fread(cd.data(), 1, cdSize, f) != cdSize) {
++        return false;
++    }
++    size_t pos = 0;
++    for (uint16_t i = 0; i < totalEntries && pos + 46 <= cd.size(); i++) {
++        if (ReadLE32(cd.data() + pos) != 0x02014b50u) {
++            return false;
++        }
++        ZipEntry e;
++        e.method = ReadLE16(cd.data() + pos + 10);
++        e.compSize = ReadLE32(cd.data() + pos + 20);
++        e.uncompSize = ReadLE32(cd.data() + pos + 24);
++        const uint16_t nameLen = ReadLE16(cd.data() + pos + 28);
++        const uint16_t extraLen = ReadLE16(cd.data() + pos + 30);
++        const uint16_t commentLen = ReadLE16(cd.data() + pos + 32);
++        e.localHeaderOffset = ReadLE32(cd.data() + pos + 42);
++        if (pos + 46 + nameLen + extraLen + commentLen > cd.size()) {
++            return false;
++        }
++        e.name.assign(reinterpret_cast<const char *>(cd.data() + pos + 46), nameLen);
++        outEntries.push_back(std::move(e));
++        pos += 46 + nameLen + extraLen + commentLen;
++    }
++    return !outEntries.empty();
++}
++
++// Stream-decompresses a ZIP entry (Store or Deflate) into an optional sink callback.
++template <typename SinkFn>
++inline bool StreamZipEntry(FILE *f, const ZipEntry &entry, SinkFn &&sink) {
++    if (entry.method != 0 && entry.method != 8) {
++        return false;
++    }
++    uint8_t localHdr[30];
++    if (!Seek64(f, static_cast<int64_t>(entry.localHeaderOffset), SEEK_SET) ||
++        std::fread(localHdr, 1, 30, f) != 30 ||
++        ReadLE32(localHdr) != 0x04034b50u) {
++        return false;
++    }
++    const uint16_t nameLen = ReadLE16(localHdr + 26);
++    const uint16_t extraLen = ReadLE16(localHdr + 28);
++    if (!Seek64(f, static_cast<int64_t>(entry.localHeaderOffset) + 30 + nameLen + extraLen, SEEK_SET)) {
++        return false;
++    }
++
++    constexpr size_t kChunk = 1u << 18; // 256 KiB streaming chunks
++    std::vector<uint8_t> inBuf(kChunk);
++    uint64_t remaining = entry.compSize;
++
++    if (entry.method == 0) {
++        while (remaining > 0) {
++            const size_t want = static_cast<size_t>(std::min<uint64_t>(remaining, inBuf.size()));
++            if (std::fread(inBuf.data(), 1, want, f) != want) {
++                return false;
++            }
++            if (!sink(inBuf.data(), want)) {
++                return false;
++            }
++            remaining -= want;
++        }
++        return true;
++    }
++
++    std::vector<uint8_t> outBuf(kChunk);
++    z_stream zs{};
++    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
++        return false;
++    }
++    bool ok = true;
++    int status = Z_OK;
++    while (status != Z_STREAM_END) {
++        if (zs.avail_in == 0) {
++            if (remaining == 0) {
++                ok = false;
++                break;
++            }
++            const size_t want = static_cast<size_t>(std::min<uint64_t>(remaining, inBuf.size()));
++            if (std::fread(inBuf.data(), 1, want, f) != want) {
++                ok = false;
++                break;
++            }
++            remaining -= want;
++            zs.next_in = inBuf.data();
++            zs.avail_in = static_cast<uInt>(want);
++        }
++        zs.next_out = outBuf.data();
++        zs.avail_out = static_cast<uInt>(outBuf.size());
++        status = inflate(&zs, Z_NO_FLUSH);
++        if (status != Z_OK && status != Z_STREAM_END) {
++            ok = false;
++            break;
++        }
++        const size_t produced = outBuf.size() - zs.avail_out;
++        if (produced > 0 && !sink(outBuf.data(), produced)) {
++            ok = false;
++            break;
++        }
++    }
++    inflateEnd(&zs);
++    return ok && zs.total_out == entry.uncompSize;
++}
++
++inline std::vector<std::string> ParseCueTrackNamesFromText(const std::string &cueText) {
++    std::vector<std::string> names;
++    std::istringstream stream(cueText);
+     std::string line;
+-    while (std::getline(cue, line)) {
++    while (std::getline(stream, line)) {
+         std::istringstream in(line);
+         std::string word;
+         in >> word;
+@@ -213,10 +429,27 @@ inline bool ParseCueTrackPaths(const std::filesystem::path &cuePath,
+                 in >> name;
+             }
+             if (!name.empty()) {
+-                outTracks.push_back(cuePath.parent_path() / name);
++                names.push_back(name);
+             }
+         }
+     }
++    return names;
++}
++
++} // namespace detail
++
++inline bool ParseCueTrackPaths(const std::filesystem::path &cuePath,
++                               std::vector<std::filesystem::path> &outTracks) {
++    outTracks.clear();
++    std::ifstream cue(cuePath);
++    if (!cue) {
++        return false;
++    }
++    std::ostringstream ss;
++    ss << cue.rdbuf();
++    for (const std::string &name : detail::ParseCueTrackNamesFromText(ss.str())) {
++        outTracks.push_back(cuePath.parent_path() / name);
++    }
+     return true;
+ }
+ 
+@@ -229,35 +462,176 @@ inline int64_t FileMtimeTicks(const std::filesystem::path &path) {
+     return static_cast<int64_t>(ft.time_since_epoch().count());
+ }
+ 
+-inline DiscVerifyResult VerifyAstal3SDisc(
+-    const std::string &cuePathStr,
+-    const std::string &expectedT1Sha256 = kAstal3STrack1Sha256,
+-    const std::string &expectedT2Sha256 = kAstal3STrack2Sha256,
+-    uint64_t expectedT1Size = kAstal3STrack1Size,
+-    uint64_t expectedT2Size = kAstal3STrack2Size) {
++// Verifies Track 1 & Track 2 SHA-256 against the supplied table of supported pressings (default: 1S, 2S, 3S).
++inline DiscVerifyResult MatchAstalPressing(
++    const std::string &t1Sha, const std::string &t2Sha,
++    uint64_t t1Size, uint64_t t2Size,
++    const AstalPressingSpec *specs, size_t specCount) {
++    DiscVerifyResult res;
++    res.track1Sha256 = t1Sha;
++    res.track2Sha256 = t2Sha;
++    res.track1Size = t1Size;
++    res.track2Size = t2Size;
++
++    bool anyT1Match = false;
++    for (size_t i = 0; i < specCount; i++) {
++        const bool t1Ok = (t1Sha == specs[i].track1Sha256);
++        const bool t2Ok = (t2Sha == specs[i].track2Sha256);
++        if (t1Ok) {
++            anyT1Match = true;
++        }
++        if (t1Ok && t2Ok) {
++            res.ok = true;
++            res.pressing = specs[i].name;
++            res.reason = std::string("Astal (USA) (") + specs[i].name +
++                         ") verified (Track 1 and Track 2 SHA-256 match).";
++            return res;
++        }
++    }
++    if (anyT1Match) {
++        res.reason = "Track 1 matches Astal (USA), but Track 2 does not match a known Astal (USA) pressing (1S, 2S, or 3S).";
++        return res;
++    }
++    res.reason = "Disc Track 1 does not match Astal (USA) (1S, 2S, or 3S).";
++    return res;
++}
++
++// Verify a .zip archive containing a 2-track Astal (USA) (1S/2S/3S) BIN/CUE image without writing to disk.
++inline DiscVerifyResult VerifyAstalZipDisc(
++    const std::string &zipPathStr,
++    const AstalPressingSpec *specs = kAstalUSAPressings.data(),
++    size_t specCount = kAstalUSAPressings.size()) {
++    DiscVerifyResult res;
++    FILE *f = std::fopen(zipPathStr.c_str(), "rb");
++    if (!f) {
++        res.reason = "Cannot open .zip file: " + zipPathStr;
++        return res;
++    }
++    std::vector<detail::ZipEntry> entries;
++    if (!detail::ReadZipDirectory(f, entries)) {
++        std::fclose(f);
++        res.reason = "Cannot read ZIP directory from: " + zipPathStr;
++        return res;
++    }
++
++    const detail::ZipEntry *cueEntry = nullptr;
++    for (const auto &e : entries) {
++        if (!detail::IsSafeZipEntryName(e.name)) {
++            std::fclose(f);
++            res.reason = "ZIP archive contains an unsafe path: " + e.name;
++            return res;
++        }
++        if (detail::LowerExt(std::filesystem::path(e.name)) == ".cue") {
++            cueEntry = &e;
++        }
++    }
++    if (!cueEntry) {
++        std::fclose(f);
++        res.reason = "ZIP archive does not contain a .cue sheet: " + zipPathStr;
++        return res;
++    }
++
++    std::string cueText;
++    cueText.reserve(cueEntry->uncompSize);
++    if (!detail::StreamZipEntry(f, *cueEntry, [&](const uint8_t *data, size_t len) {
++            cueText.append(reinterpret_cast<const char *>(data), len);
++            return true;
++        })) {
++        std::fclose(f);
++        res.reason = "Failed to read .cue sheet from ZIP archive: " + cueEntry->name;
++        return res;
++    }
++
++    const std::vector<std::string> trackNames = detail::ParseCueTrackNamesFromText(cueText);
++    if (trackNames.size() != 2) {
++        std::fclose(f);
++        res.reason = "Expected 2 tracks in " + cueEntry->name + ", found " +
++                     std::to_string(trackNames.size()) + ". Supported pressings: Astal (USA) (1S, 2S, 3S).";
++        return res;
++    }
++
++    const std::filesystem::path cueDir = std::filesystem::path(cueEntry->name).parent_path();
++    const detail::ZipEntry *trackEntries[2] = {nullptr, nullptr};
++    for (int i = 0; i < 2; i++) {
++        const std::string wanted = (cueDir.empty() ? std::filesystem::path(trackNames[i])
++                                                   : (cueDir / trackNames[i])).generic_string();
++        for (const auto &e : entries) {
++            if (e.name == wanted || std::filesystem::path(e.name).filename().string() == trackNames[i]) {
++                trackEntries[i] = &e;
++                break;
++            }
++        }
++        if (!trackEntries[i]) {
++            std::fclose(f);
++            res.reason = "Missing Track " + std::to_string(i + 1) + " (" + trackNames[i] + ") in ZIP archive.";
++            return res;
++        }
++    }
++
++    bool sizeMatchesAny = false;
++    for (size_t i = 0; i < specCount; i++) {
++        const bool t1SizeOk = (specs[i].track1Size == 0 || trackEntries[0]->uncompSize == specs[i].track1Size);
++        const bool t2SizeOk = (specs[i].track2Size == 0 || trackEntries[1]->uncompSize == specs[i].track2Size);
++        if (t1SizeOk && t2SizeOk) {
++            sizeMatchesAny = true;
++            break;
++        }
++    }
++    if (!sizeMatchesAny) {
++        std::fclose(f);
++        res.reason = "ZIP track sizes (" + std::to_string(trackEntries[0]->uncompSize) + ", " +
++                     std::to_string(trackEntries[1]->uncompSize) +
++                     " bytes) do not match Astal (USA) (1S, 2S, or 3S).";
++        return res;
++    }
++
++    std::string hashes[2];
++    for (int i = 1; i >= 0; i--) {
++        Sha256 hasher;
++        if (!detail::StreamZipEntry(f, *trackEntries[i], [&](const uint8_t *data, size_t len) {
++                hasher.Update(data, len);
++                return true;
++            })) {
++            std::fclose(f);
++            res.reason = "Failed to decompress Track " + std::to_string(i + 1) + " from ZIP archive.";
++            return res;
++        }
++        hashes[i] = hasher.FinalHex();
++    }
++    std::fclose(f);
++
++    res = MatchAstalPressing(hashes[0], hashes[1], trackEntries[0]->uncompSize, trackEntries[1]->uncompSize, specs, specCount);
++    return res;
++}
++
++// Verify a .cue or .zip disc image against supported Astal (USA) pressings (1S, 2S, 3S).
++inline DiscVerifyResult VerifyAstalDisc(
++    const std::string &pathStr,
++    const AstalPressingSpec *specs = kAstalUSAPressings.data(),
++    size_t specCount = kAstalUSAPressings.size()) {
+     DiscVerifyResult res;
+     std::error_code ec;
+-    const std::filesystem::path cuePath(cuePathStr);
+-    if (!std::filesystem::is_regular_file(cuePath, ec)) {
+-        res.reason = "Missing .cue file: " + cuePathStr;
++    const std::filesystem::path discPath(pathStr);
++    if (!std::filesystem::is_regular_file(discPath, ec)) {
++        res.reason = "Missing disc file: " + pathStr;
+         return res;
+     }
+-    std::string ext = cuePath.extension().string();
+-    for (char &ch : ext) {
+-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
++    const std::string ext = detail::LowerExt(discPath);
++    if (ext == ".zip") {
++        return VerifyAstalZipDisc(pathStr, specs, specCount);
+     }
+     if (ext != ".cue") {
+-        res.reason = "Only the 2-track BIN/CUE image of Astal (USA) (3S) is supported (select the .cue file).";
++        res.reason = "Select an Astal (USA) (1S, 2S, or 3S) BIN/CUE image (.cue) or ZIP archive (.zip).";
+         return res;
+     }
+     std::vector<std::filesystem::path> tracks;
+-    if (!ParseCueTrackPaths(cuePath, tracks)) {
+-        res.reason = "Cannot read .cue file: " + cuePathStr;
++    if (!ParseCueTrackPaths(discPath, tracks)) {
++        res.reason = "Cannot read .cue file: " + pathStr;
+         return res;
+     }
+     if (tracks.size() != 2) {
+-        res.reason = "Expected 2 tracks in " + cuePath.filename().string() + ", found " +
+-                     std::to_string(tracks.size()) + ". Only Astal (USA) (3S) is supported.";
++        res.reason = "Expected 2 tracks in " + discPath.filename().string() + ", found " +
++                     std::to_string(tracks.size()) + ". Supported pressings: Astal (USA) (1S, 2S, 3S).";
+         return res;
+     }
+     for (size_t i = 0; i < 2; i++) {
+@@ -266,64 +640,164 @@ inline DiscVerifyResult VerifyAstal3SDisc(
+             return res;
+         }
+     }
+-    res.track1Size = std::filesystem::file_size(tracks[0], ec);
++    const uint64_t t1Size = std::filesystem::file_size(tracks[0], ec);
+     if (ec) {
+         res.reason = "Cannot stat Track 1 file: " + tracks[0].string();
+         return res;
+     }
+-    res.track2Size = std::filesystem::file_size(tracks[1], ec);
++    const uint64_t t2Size = std::filesystem::file_size(tracks[1], ec);
+     if (ec) {
+         res.reason = "Cannot stat Track 2 file: " + tracks[1].string();
+         return res;
+     }
+-    res.track1Mtime = FileMtimeTicks(tracks[0]);
+-    res.track2Mtime = FileMtimeTicks(tracks[1]);
++    const int64_t t1Mtime = FileMtimeTicks(tracks[0]);
++    const int64_t t2Mtime = FileMtimeTicks(tracks[1]);
+ 
+-    if (expectedT1Size > 0 && res.track1Size != expectedT1Size) {
+-        res.reason = "Disc Track 1 size (" + std::to_string(res.track1Size) +
+-                     " bytes) does not match Astal (USA) (3S). Only Astal (USA) (3S) is supported.";
+-        return res;
++    bool sizeMatchesAny = false;
++    for (size_t i = 0; i < specCount; i++) {
++        const bool t1Ok = (specs[i].track1Size == 0 || t1Size == specs[i].track1Size);
++        const bool t2Ok = (specs[i].track2Size == 0 || t2Size == specs[i].track2Size);
++        if (t1Ok && t2Ok) {
++            sizeMatchesAny = true;
++            break;
++        }
+     }
+-    if (expectedT2Size > 0 && res.track2Size != expectedT2Size) {
+-        res.reason = "Disc Track 2 size (" + std::to_string(res.track2Size) +
+-                     " bytes) does not match Astal (USA) (3S). Only Astal (USA) (3S) is supported.";
++    if (!sizeMatchesAny) {
++        res.reason = "Disc track sizes (" + std::to_string(t1Size) + ", " + std::to_string(t2Size) +
++                     " bytes) do not match Astal (USA) (1S, 2S, or 3S).";
+         return res;
+     }
+ 
+-    // Hash Track 2 (21 MB) first for fast rejection of 1S/2S, then verify Track 1 (615 MB) as well so
+-    // the error message accurately distinguishes 1S/2S from an unrelated disc.
+-    if (!Sha256::HashFile(tracks[1], res.track2Sha256)) {
++    std::string t2Sha, t1Sha;
++    if (!Sha256::HashFile(tracks[1], t2Sha)) {
+         res.reason = "Failed to read Track 2 file: " + tracks[1].string();
+         return res;
+     }
+-    if (!Sha256::HashFile(tracks[0], res.track1Sha256)) {
++    if (!Sha256::HashFile(tracks[0], t1Sha)) {
+         res.reason = "Failed to read Track 1 file: " + tracks[0].string();
+         return res;
+     }
+ 
+-    const bool t1Ok = (res.track1Sha256 == expectedT1Sha256);
+-    const bool t2Ok = (res.track2Sha256 == expectedT2Sha256);
+-    if (t1Ok && t2Ok) {
+-        res.ok = true;
+-        res.reason = "Astal (USA) (3S) verified (Track 1 and Track 2 SHA-256 match).";
+-        return res;
+-    }
+-    if (t1Ok && !t2Ok) {
+-        res.reason = "Track 1 matches Astal (USA), but Track 2 does not match canonical Astal (USA) (3S) "
+-                     "(likely 1S or 2S). Only Astal (USA) (3S) is supported.";
+-        return res;
++    res = MatchAstalPressing(t1Sha, t2Sha, t1Size, t2Size, specs, specCount);
++    res.track1Mtime = t1Mtime;
++    res.track2Mtime = t2Mtime;
++    if (res.ok) {
++        res.resolvedCuePath = pathStr;
+     }
+-    res.reason = "Disc Track 1 does not match Astal (USA) (3S). Only Astal (USA) (3S) is supported.";
+     return res;
+ }
+ 
++// Prepares a player-selected .cue or .zip disc image for use by the port:
++// - .cue: verifies in place (read-only).
++// - .zip: verifies in-stream first, then extracts .cue and .bin tracks into extractRoot/<pressing>/
++//   and returns the extracted .cue path in res.resolvedCuePath.
++inline DiscVerifyResult PrepareAstalDisc(
++    const std::string &chosenPathStr,
++    const std::filesystem::path &extractRoot,
++    const AstalPressingSpec *specs = kAstalUSAPressings.data(),
++    size_t specCount = kAstalUSAPressings.size()) {
++    const std::filesystem::path chosen(chosenPathStr);
++    if (detail::LowerExt(chosen) != ".zip") {
++        return VerifyAstalDisc(chosenPathStr, specs, specCount);
++    }
++
++    DiscVerifyResult verified = VerifyAstalZipDisc(chosenPathStr, specs, specCount);
++    if (!verified.ok) {
++        return verified;
++    }
++
++    const std::filesystem::path destDir = extractRoot / ("Astal-USA-" + verified.pressing);
++    std::error_code ec;
++    std::filesystem::create_directories(destDir, ec);
++    if (ec) {
++        verified.ok = false;
++        verified.reason = "Cannot create disc extraction directory: " + destDir.string();
++        return verified;
++    }
++
++    FILE *f = std::fopen(chosenPathStr.c_str(), "rb");
++    if (!f) {
++        verified.ok = false;
++        verified.reason = "Cannot reopen .zip archive: " + chosenPathStr;
++        return verified;
++    }
++    std::vector<detail::ZipEntry> entries;
++    if (!detail::ReadZipDirectory(f, entries)) {
++        std::fclose(f);
++        verified.ok = false;
++        verified.reason = "Cannot read ZIP directory from: " + chosenPathStr;
++        return verified;
++    }
++
++    std::filesystem::path extractedCue;
++    for (const auto &entry : entries) {
++        if (!detail::IsSafeZipEntryName(entry.name) || entry.name.back() == '/') {
++            continue;
++        }
++        const std::string ext = detail::LowerExt(std::filesystem::path(entry.name));
++        if (ext != ".cue" && ext != ".bin") {
++            continue;
++        }
++        const std::filesystem::path outPath = destDir / std::filesystem::path(entry.name).filename();
++        if (ext == ".cue") {
++            extractedCue = outPath;
++        }
++        // Skip re-extracting if an existing file already has the exact expected size
++        if (std::filesystem::is_regular_file(outPath, ec) &&
++            std::filesystem::file_size(outPath, ec) == entry.uncompSize && !ec) {
++            continue;
++        }
++        FILE *out = std::fopen(outPath.string().c_str(), "wb");
++        if (!out) {
++            std::fclose(f);
++            verified.ok = false;
++            verified.reason = "Cannot write extracted file: " + outPath.string();
++            return verified;
++        }
++        const bool ok = detail::StreamZipEntry(f, entry, [&](const uint8_t *data, size_t len) {
++            return std::fwrite(data, 1, len, out) == len;
++        });
++        std::fclose(out);
++        if (!ok) {
++            std::filesystem::remove(outPath, ec);
++            std::fclose(f);
++            verified.ok = false;
++            verified.reason = "Failed to extract " + entry.name + " from ZIP archive.";
++            return verified;
++        }
++    }
++    std::fclose(f);
++
++    if (extractedCue.empty()) {
++        verified.ok = false;
++        verified.reason = "No .cue file was extracted from ZIP archive: " + chosenPathStr;
++        return verified;
++    }
++    return VerifyAstalDisc(extractedCue.string(), specs, specCount);
++}
++
++// Backwards-compatible wrapper accepting explicit expected hashes (single pressing) or default all-USA pressings.
++inline DiscVerifyResult VerifyAstal3SDisc(
++    const std::string &cuePathStr,
++    const std::string &expectedT1Sha256 = "",
++    const std::string &expectedT2Sha256 = "",
++    uint64_t expectedT1Size = kAstal3STrack1Size,
++    uint64_t expectedT2Size = kAstal3STrack2Size) {
++    if (expectedT1Sha256.empty() && expectedT2Sha256.empty()) {
++        return VerifyAstalDisc(cuePathStr);
++    }
++    const AstalPressingSpec custom{"3S", expectedT1Sha256.c_str(), expectedT2Sha256.c_str(),
++                                   expectedT1Size, expectedT2Size};
++    return VerifyAstalDisc(cuePathStr, &custom, 1);
++}
++
+ inline bool IsDiscCacheValid(const std::string &settingsPath, const std::string &cuePathStr) {
+     if (settingsPath.empty() || cuePathStr.empty()) {
+         return false;
+     }
+     recomp::Ini ini(settingsPath);
+     ini.load();
+-    if (ini.get("disc", "verified_3s") != "1") {
++    if (ini.get("disc", "verified") != "1" && ini.get("disc", "verified_3s") != "1") {
+         return false;
+     }
+     std::error_code ec;
+@@ -360,9 +834,12 @@ inline void SaveVerifiedDiscToSettings(const std::string &settingsPath, const st
+     }
+     recomp::Ini ini(settingsPath);
+     ini.load();
+-    const std::filesystem::path absPath = std::filesystem::weakly_canonical(cuePathStr, ec);
+-    ini.set("disc", "path", ec ? cuePathStr : absPath.string());
+-    ini.set("disc", "verified_3s", "1");
++    const std::string targetPath = res.resolvedCuePath.empty() ? cuePathStr : res.resolvedCuePath;
++    const std::filesystem::path absPath = std::filesystem::weakly_canonical(targetPath, ec);
++    ini.set("disc", "path", ec ? targetPath : absPath.string());
++    ini.set("disc", "verified", "1");
++    ini.set("disc", "pressing", res.pressing.empty() ? "3S" : res.pressing);
++    ini.set("disc", "verified_3s", res.pressing == "3S" ? "1" : "0");
+     ini.set("disc", "t1_size", std::to_string(res.track1Size));
+     ini.set("disc", "t2_size", std::to_string(res.track2Size));
+     ini.set("disc", "t1_mtime", std::to_string(res.track1Mtime));
+@@ -385,10 +862,10 @@ inline bool LoadVerifiedDiscFromSettings(const std::string &settingsPath, std::s
+         outDiscPath = saved;
+         return true;
+     }
+-    const DiscVerifyResult res = VerifyAstal3SDisc(saved);
++    const DiscVerifyResult res = VerifyAstalDisc(saved);
+     if (res.ok) {
+         SaveVerifiedDiscToSettings(settingsPath, saved, res);
+-        outDiscPath = saved;
++        outDiscPath = res.resolvedCuePath.empty() ? saved : res.resolvedCuePath;
+         return true;
+     }
+     return false;
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index 25c9972..754487b 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -1155,7 +1155,7 @@ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDisc
+     outDiscPath.clear();
+     const bool didInit = SDL_Init(SDL_INIT_VIDEO);
+     if (!didInit) {
+-        fprintf(stderr, "Astal first-run setup requires a display or --disc <Astal (USA) (3S).cue>: %s\n", SDL_GetError());
++        fprintf(stderr, "Astal first-run setup requires a display or --disc <Astal (USA) (1S/2S/3S).cue|.zip>: %s\n", SDL_GetError());
+         return false;
+     }
+ 
+@@ -1163,9 +1163,10 @@ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDisc
+     SDL_ShowSimpleMessageBox(
+         SDL_MESSAGEBOX_INFORMATION,
+         "Astal - First-Run Setup",
+-        "Select your own Astal (USA) (3S) disc image (.cue).\n\n"
++        "Select your own Astal (USA) disc image (.cue or .zip).\n\n"
++        "Supported pressings: Astal (USA) (1S), (2S), and (3S).\n"
+         "Both Track 1 and Track 2 SHA-256 hashes will be verified.\n"
+-        "Only the Astal (USA) (3S) release is supported.",
++        "If a .zip archive is selected, its disc tracks will be extracted to your user data folder.",
+         win);
+ 
+     struct DialogState {
+@@ -1175,7 +1176,7 @@ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDisc
+     };
+ 
+     const SDL_DialogFileFilter filters[] = {
+-        {"Saturn CUE Sheet (*.cue)", "cue"},
++        {"Astal Disc Image (*.cue, *.zip)", "cue;zip"},
+         {"All files", "*"},
+     };
+ 
+@@ -1216,10 +1217,14 @@ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDisc
+             return false;
+         }
+ 
+-        const DiscVerifyResult verify = VerifyAstal3SDisc(state.chosen);
++        const std::filesystem::path extractRoot =
++            settingsPath.empty() ? std::filesystem::path("disc")
++                                 : (std::filesystem::path(settingsPath).parent_path() / "disc");
++        const DiscVerifyResult verify = PrepareAstalDisc(state.chosen, extractRoot);
+         if (verify.ok) {
+-            SaveVerifiedDiscToSettings(settingsPath, state.chosen, verify);
+-            outDiscPath = state.chosen;
++            const std::string resolved = verify.resolvedCuePath.empty() ? state.chosen : verify.resolvedCuePath;
++            SaveVerifiedDiscToSettings(settingsPath, resolved, verify);
++            outDiscPath = resolved;
+             if (win) SDL_DestroyWindow(win);
+             SDL_QuitSubSystem(SDL_INIT_VIDEO);
+             return true;
+diff --git a/port/main.cpp b/port/main.cpp
+index 3237845..3441653 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -287,11 +287,17 @@ void Port::SetWideSplitsOn() {
+ bool Port::OpenDiscFiles() {
+     if (std::strcmp(GAME_DISC_PRODUCT, "MK-81019") == 0) {
+         if (!IsDiscCacheValid(opt.settingsPath, opt.discPath)) {
+-            const DiscVerifyResult verify = VerifyAstal3SDisc(opt.discPath);
++            const std::filesystem::path extractRoot =
++                opt.settingsPath.empty() ? (DefaultUserDataDir() / "disc")
++                                         : (std::filesystem::path(opt.settingsPath).parent_path() / "disc");
++            const DiscVerifyResult verify = PrepareAstalDisc(opt.discPath, extractRoot);
+             if (!verify.ok) {
+                 fprintf(stderr, "Disc verification failed: %s\n", verify.reason.c_str());
+                 return false;
+             }
++            if (!verify.resolvedCuePath.empty()) {
++                opt.discPath = verify.resolvedCuePath;
++            }
+             if (!opt.settingsPath.empty() && !opt.headless) {
+                 SaveVerifiedDiscToSettings(opt.settingsPath, opt.discPath, verify);
+             }
+@@ -1678,7 +1684,7 @@ int main(int argc, char **argv) {
+         if (a == "--bios") {
+             o.biosPath = next();
+         } else if (a == "--verify-disc") {
+-            const port::DiscVerifyResult verify = port::VerifyAstal3SDisc(next());
++            const port::DiscVerifyResult verify = port::VerifyAstalDisc(next());
+             fprintf(verify.ok ? stdout : stderr, "%s: %s\n", verify.ok ? "OK" : "ERROR", verify.reason.c_str());
+             return verify.ok ? 0 : 1;
+         } else if (a == "--disc") {

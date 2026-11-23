@@ -1295,3 +1295,15 @@ Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at
   - Added `tools/check_d3d11_parity.py` (+ `tools/test_check_d3d11_parity.py`): **10/10** cases (`boot`, `mode01-logo`, `mode03-bpt`, `r11-native` `320x224`, `r11-widescreen` `398x224`, `r11-highres-4x` `1280x896`, `r12`, `r22`, `r31`, `r64`) pass under Wine (`astal.exe --video d3d11`) vs Linux SDL_GPU (`astal --video gpu`) with **38/38** sampled PNGs and **20,700/20,700** per-frame hashes **100.00% bit-for-bit pixel-identical** (`0` diff pixels, `max_delta=0`).
   - Verified on a fresh `satrecomp@b258214c` clone that all 16 patches in `tools/patches/series` apply cleanly and reproduce `third_party/eval/satrecomp` 100% byte-for-byte.
   - Rebuilt both release archives (`tools/package_release.py --verify-disc-dir work/disc/3S`, `0` forbidden items), `47/47` Python unit tests pass, and `tools/check_runtime.py` passes (`runtime_cd`, `runtime_video 10/10`, `runtime_input 4/4`, `runtime_disc 10/10`).
+
+## Multi-Pressing Disc Recognition & ZIP Installer Support (1S / 2S / 3S) (2026-11-23)
+
+- **Owner update**: Added `games/Astal (USA) (1S).zip` and `games/Astal (USA) (2S).zip` (gitignored via `/games/*.zip` in `.gitignore`) and requested the installer recognize them and pull the correct data from all three USA pressings.
+- **Implementation (`tools/patches/satrecomp-zzzzzzz-multi-pressing-disc.patch`)**:
+  - Updated `port/disc_verify.h` (`VerifyAstalDisc`, `VerifyAstalZipDisc`, `PrepareAstalDisc`) to recognize all three verified USA pressings (`1S`, `2S`, `3S`) by Track 1 (`7a5292f0...`, byte-identical across all three pressings) and Track 2 SHA-256 (`1S`: `acc51add...`, `2S`: `78ce7735...`, `3S`: `f183038b...`).
+  - Added streaming zlib ZIP verification (in-memory without disk writes for `--verify-disc`) and automatic extraction into `<user_data>/disc/Astal-USA-<pressing>/` for first-run setup (`RunFirstRunDiscPicker` in `port/frontend_sdl.cpp`, accepting `*.cue;*.zip`) and `--disc <file.zip>` in `port/main.cpp`, plus `launcher/src/description.cpp`.
+  - Updated `tools/verify_disc.py`, `tools/test_verify_disc.py`, `tools/package_check.py` (scanning all 1S/2S/3S track hashes), `tests/runtime_disc.cpp`, and `README.md`.
+- **Verification**:
+  - `runtime_disc` `13/13` PASS (incl. `1S` CUE, `3S` CUE, `2S` Deflate ZIP streaming verify + extraction, unknown Track 2 / wrong Track 1 / bad extension rejection, and `settings.ini` caching).
+  - `47/47` Python unit tests PASS.
+  - Real disc verification & boot-to-gameplay: `build/astal-dev/astal --verify-disc` passes on `games/Astal (USA) (1S).zip`, `games/Astal (USA) (2S).zip`, and `versions/Astal (USA) (3S)/Astal (USA) (3S).cue`; booting `menu-start.txt` (`1,800` frames to Stage 1 gameplay) directly from both `1S.zip` and `2S.zip` extracts the tracks cleanly and produces the exact same `1800 7d65adf76b5b32b2` final hash (`218,973,713` recompiled blocks, `0` fallbacks) as `3S`.
