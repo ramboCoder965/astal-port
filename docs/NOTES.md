@@ -1043,8 +1043,46 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
 | `R22.BIN` (*Volcanic Valley*: fire dragon & post-CC colour offset) | `work/astal/m3-ref-mednafen-r22/` | `sec-022..026` | `f-000614`, `674`, `733`, `793`, `853` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
 | `R64.BIN` (*Final Boss* Jerado) | `work/astal/m3-ref-mednafen-r64/` | `sec-022..026` | `f-000592`, `652`, `711`, `771`, `831` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
 | `BPT.BIN` (Mode 03 Cinepak anime intro video) | `work/astal/m3-ref-mednafen-bpt/` | `sec-022..025` | `f-000637`, `696`, `756`, `776` | **`0.0000`** | **`100.00%`** (`71,680/71,680`) | **`100.00%`** | `[0.0, 0.0, 0.0]` |
-| `R31.BIN` (*The River of Dreams*: `CRMD=1` gradation gate) | `work/astal/m3-ref-mednafen-r31-5be/` | `sec-022..026` | `f-000613`, `673`, `732`, `792`, `852` | **`0.0034`..`0.0075`** | **`99.56%`..`99.61%`** | **`100.00%`** | `[-0.002, 0.001, 0.001]` |
-| `APT.BIN` (Mode 02 opening artwork: `31:1` CC ratio) | `work/astal/m3-ref-mednafen-sl8/` | `sec-024..025` | `f-000739`, `799` | **`0.6268`..`1.0201`** | **`98.93%`..`99.29%`** | **`98.93%`..`99.29%`** | `[0.338, 0.415, 0.263]` |
+| `R31.BIN` (*The River of Dreams*: `CRMD=1` gradation gate) | `work/astal/m3-ref-mednafen-r31/` | `sec-022..026` | `f-000613`, `673`, `732`, `792`, `852` | **`0.0034`..`0.0075`** | **`99.56%`..`99.61%`** | **`100.00%`** | `[-0.002, 0.001, 0.001]` |
+| `APT.BIN` (Mode 02 opening artwork: `31:1` CC ratio) | `work/astal/m3-ref-mednafen-apt/` | `sec-023..025` | `f-000684`, `739`, `799` | **`0.6268`..`2.0564`** | **`98.18%`..`99.29%`** | **`98.18%`..`99.29%`** | `[0.338, 0.415, 0.263]` |
+
+### Expanded 18-Scene / 75-Checkpoint Mednafen Reference Suite, `APT`/`R31` Spatial Diff Audit, and `tools/check_ref_parity.py`
+
+- **Expanded `scenes-play/` Mednafen capture catalog (`18` scenes, `75` frame-locked checkpoints)**:
+  - Captured and frame-aligned all remaining 11 `scenes-play/` stages (`r13`, `r14`, `r21`, `r23`, `r24`, `r33`, `r41`, `r42`, `r43`, `r51`, `r53`) via `tools/capture_mednafen.py --jump-mode 6 --jump-round <R> --jump-stage <S>` alongside `apt`, `bpt`, `r11`, `r12`, `r22`, `r31`, and `r64` (`work/astal/m3-ref-mednafen-*/`, summary `work/astal/m3-ref-mednafen-11stages-summary.json`, precomputed RGBA SHA-256 catalog `work/astal/m3-ref-catalog-shas.json`).
+  - **12 of 18 scenes (`51 / 75` checkpoints)** achieve **`100.00%` bit-for-bit pixel-exact agreement (`MAD = 0.0000`, `max_delta = 0`, `71,680 / 71,680` pixels identical)**: `BPT.BIN` (`4` cps), `R11.BIN` (`3` cps), `R12.BIN` (`4` cps), `R13.BIN` (`4` cps), `R22.BIN` (`5` cps), `R24.BIN` (`5` cps), `R33.BIN` (`5` cps), `R42.BIN` (`3` cps), `R43.BIN` (`5` cps), `R51.BIN` (`3` cps), `R53.BIN` (`5` cps), and `R64.BIN` (`5` cps).
+
+| Scene | Overlay / Stage | Checkpoints (`sec -> astal_frame`) | Exact Pixel-Match % (`diff == 0`) | `% Within 8` | `MAD` Range | Max Delta | Mean RGB Bias (`sec-024`) |
+|---|---|---|---|---|---|---|---|
+| `apt` | Mode 02 (`APT.BIN` opening artwork) | `23->684, 24->739, 25->799` (3) | `98.18% – 99.29%` | `98.18% – 99.29%` | `0.6268 – 2.0564` | `240` | `[0.338, 0.415, 0.263]` |
+| `bpt` | Mode 03 (`BPT.BIN` Cinepak intro) | `22->637, 23->696, 24->756, 25->776` (4) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r11` | Round 1-1 (`R11.BIN` *Crystal Forest*) | `24->701, 25->761, 26->821` (3) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r12` | Round 1-2 (`R12.BIN` *Into the Darkness*) | `23->649, 24->708, 25->768, 26->828` (4) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r13` | Round 1-3 (`R13.BIN` *The Sacred Tree*) | `23->649, 24->708, 25->768, 26->828` (4) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r14` | Boss 1 (`R14.BIN` *Belz*) | `24->719, 25->779, 26->839` (3) | `99.28% – 99.54%` | `99.28% – 99.54%` | `0.0683 – 0.1884` | `60 – 120` | `[-0.035, -0.007, -0.162]` |
+| `r21` | Round 2-1 (`R21.BIN` *Volcanic Valley I*) | `23->639, 24->698, 25->758, 26->818` (4) | `98.13% – 98.79%` | `98.19% – 100.00%` | `0.0175 – 0.4663` | `4 – 76` | `[-0.970, -0.175, -0.037]` |
+| `r22` | Round 2-2 (`R22.BIN` *Volcanic Valley II*) | `22->614, 23->674, 24->733, 25->793, 26->853` (5) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r23` | Round 2-3 (`R23.BIN` *Sea of Clouds*) | `22->616, 23->676, 24->735, 25->795, 26->855` (5) | `99.34% – 99.36%` | **`100.00%`** | `0.0035 – 0.0038` | `2` | `[0.004, 0.001, 0.007]` |
+| `r24` | Boss 2 (`R24.BIN` *Cavern Vortex*) | `22->607, 23->667, 24->726, 25->786, 26->846` (5) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r31` | Round 3-1 (`R31.BIN` *The River of Dreams*) | `22->613, 23->673, 24->732, 25->792, 26->852` (5) | `99.56% – 99.61%` | **`100.00%`** | `0.0034 – 0.0075` | `5` | `[-0.002, 0.001, 0.001]` |
+| `r33` | Round 3-3 (`R33.BIN` *The Forest Fiend*) | `22->621, 23->681, 24->740, 25->800, 26->860` (5) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r41` | Round 4-1 (`R41.BIN` *Glacial Rift*) | `23->637, 24->696, 25->755, 26->816` (4) | `98.48% – 99.33%` | `98.48% – 99.43%` | `0.0694 – 0.3036` | `15 – 34` | `[-0.143, -0.150, -0.155]` |
+| `r42` | Round 4-2 (`R42.BIN` *The Crystal Palace*) | `24->692, 25->753, 26->813` (3) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r43` | Boss 4 (`R43.BIN` *Geist*) | `22->588, 23->648, 24->708, 25->767, 26->828` (5) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r51` | Round 5-1 (`R51.BIN` *The Plains of Destiny*) | `24->697, 25->758, 26->818` (3) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r53` | Boss 5 (`R53.BIN` *Dark Astal*) | `22->586, 23->646, 24->704, 25->764, 26->824` (5) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+| `r64` | Final Boss (`R64.BIN` *Jerado*) | `22->592, 23->652, 24->711, 25->771, 26->831` (5) | **`100.00%`** | **`100.00%`** | **`0.0000`** | `0` | `[0.0, 0.0, 0.0]` |
+
+- **`APT.BIN` spatial difference map & `31:1` colour-calculation investigation (`work/astal/m3-diag-apt-r31-spatial/`)**:
+  - Generated lossless PNG spatial difference maps `apt-diff-sec-024-vs-f000739.png` (`510 / 71,680` differing px = `0.711%`, **`99.289%` bit-for-bit identical**) and `apt-diff-sec-025-vs-f000799.png` (`770 / 71,680` differing px = `1.074%`, **`98.926%` bit-for-bit identical**).
+  - Connected-component BFS clustering confirms all `510` differing pixels in `sec-024` and `770` differing pixels in `sec-025` are partitioned into **14 and 15 small (`4x4`–`14x14`) VDP1 floating light-mote/sparkle sprite clusters**, while `100.00%` of the surrounding `320x224` VDP2 `NBG0`/`NBG1` `31:1` (`CCRNA=0`) colour-calculated artwork is **bit-for-bit identical (`diff == [0, 0, 0]`)**. The localized sprite-mote offset is a 1-frame sub-timer phase difference between HLE BIOS boot duration and full Saturn BIOS boot duration, not a `31:1` colour-calculation error.
+- **`R31.BIN` and localized particle-band residual audit (`work/astal/m3-diag-apt-r31-spatial/r31-diff-sec-024-vs-f000732.png`)**:
+  - On `R31.BIN` (`sec-024` vs `f-000732`, `MAD = 0.0036`, `99.614%` exact, `100.00% <= 8`), **223 of 224 scanlines** (`y = 0..191` and `y = 193..223`, `71,360 / 71,360` px) are **`100.00%` bit-for-bit identical (`diff == [0, 0, 0]`)**. All `277` differing pixels (`max_delta = 5`) lie on the single waterline boundary scanline `y = 192`.
+  - Bounding-box audits of the remaining non-zero-MAD stages confirm localized entry/particle sub-timer bands while `>98.1%` of each frame is `100.00%` bit-for-bit identical: `R14` (`332` px = `0.463%` in `x=[124..182], y=[182..191]`), `R21` (`1,156` px = `1.613%` in `x=[0..148], y=[156..182]`), `R23` (`476` px = `0.664%`, `max_delta=2` in `x=[0..51], y=[110..125]`), and `R41` (`477` px = `0.665%` in `x=[31..128], y=[160..175]`). No new hardware-accuracy defect was found, and no renderer code was altered.
+- **Automated Mednafen Reference Regression Harness (`tools/check_ref_parity.py`, `tools/test_check_ref_parity.py`)**:
+  - Encodes all 18 scenes and 75 checkpoints (`--suite core` for the 7-scene core set; `--suite extended` for all 18 scenes / 75 checkpoints).
+  - Validates `capture.json` metadata (`codec`, `video_stream` width/height, `extracted_frames`, `mov_deleted`), exact `(224, 320, 3)` dimensions, reference RGBA SHA-256 integrity, candidate RGBA SHA-256, `pct_exact`, `pct_within_8`, `mad`, zero runtime warnings, and `SATRECOMP_TEST_WRITES` application, and deletes non-checkpoint intermediate candidate screenshots.
+  - Verified `python3 tools/check_ref_parity.py --suite extended --jobs 4` passes all **18/18 scenes (`75/75` checkpoints)** (`work/astal/ref-parity-bcyoun3m/report.json`), alongside `40/40` Python unit tests, `python3 tools/check_runtime.py --test all` (`5/5` `runtime_video` + `runtime_cd`), and `python3 tools/check_gpu_parity.py --suite core` (`4/4` PASS, `work/astal/gpu-parity-sz19ucn6/report.json`).
 
 
 
