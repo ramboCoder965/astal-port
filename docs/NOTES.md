@@ -1000,6 +1000,16 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - **Tier 1 (`tests/runtime_video.cpp`, `tools/check_runtime.py --test all`)**: Self-contained C++ Software-vs-GPU unit tests (no disc/BIOS) verifying VDP2 gradation (`CRMD=0` exact 50/50 & 25/75 blend vs `CRMD=1` unblurred), VDP1 13-bit signed edge-delta wrapping (`dy=4538` off-screen), GPU BG sprite-window cutout, and `SFCCMD` CRAM bit-15 + post-CC colour offset ordering (`4/4` tests pass with `gpu=yes`, plus `runtime_cd` PASS).
   - **Tier 2 (`tools/check_gpu_parity.py`, `tools/test_check_gpu_parity.py`)**: Real-game SW-vs-GPU parity & warning-gate harness rejecting silent GPU-to-SW fallback (`"No GPU renderer"`), any `video:`/`sound CPU:`/`CD drive:` warnings, missing/black frames, and threshold/SHA-256 regressions. Core suite (`work/astal/gpu-parity-2_j7qf3l/report.json`) passes all 4 cases: `r31` (`@2400 mad=0.4353, 99.48% <=8`, locked SW SHA-256 `d89e91afc967a8a23b17994e12166df5eed0fca9a7d9cb67f18de099f9d6bdfd`), `r64` (`@2400 mad=1.1199`, `@3000 mad=0.6852`, `@3600 mad=0.5072`), `r12` (`@2400 mad=0.1056`), and `r22` (`@2400 mad=1.0060`). `36/36` Python unit tests pass.
 
+### VDP2 Active-Display Register Latching for GPU End-of-Frame (`Hardware accuracy`, `Renderer parity`)
+
+- **Discovery (`mode01-logo @900`)**: A 14-scene SW-vs-GPU parity sweep (`work/astal/m3-sweep-feqc6l8h`) found zero runtime warnings across all 14 scenes (`mode01-logo`, `mode03-bpt`, `mode05-cpt`, `r13`, `r14`, `r21`, `r23`, `r24`, `r33`, `r41`, `r42`, `r43`, `r51`, `r53`), with 12/14 passing tightly and `mode01-logo @900` showing a uniform `+4` blue/RGB fade offset (`MAD=1.9814`, `100% <= 8`) where `gpu @900` matched `sw @901` bit-for-bit (`mad=0.0000, max=0`).
+- **Root cause**: `Renderer::GpuEndFrame()` read `m_regs2` (`colorOffset`, `layerCCRatios`, `colorCalcEnableMask`, `spriteParams`, `shadow`) at VBLANK-end (`VDP2EndFrame`), after the game's VBLANK-in interrupt had already written the next frame's fade/CC registers (`COAR/COAB`), putting GPU fades 1 frame ahead of Software `ComposeLine()` and Saturn active display.
+- **Fix (`tools/patches/satrecomp-vdp2-color-calc.patch`, reverse-check verified)**: Latched `m_gpuRegs2 = m_regs2` in `Renderer::BeginFrame()` and on the last active display line (`y + 1 == m_height`) in `Renderer::GpuLine()`, and updated `Renderer::GpuEndFrame()` to read `m_gpuRegs2`.
+- **Verification**:
+  - Added `testActiveDisplayRegLatch` to `tests/runtime_video.cpp` (`5/5` tests pass with `gpu=yes` via `python3 tools/check_runtime.py --test all`), plus `runtime_cd` PASS and `36/36` Python unit tests.
+  - Added `mode01-logo`, `mode03-bpt` (`BPT.BIN` Cinepak), and `mode05-cpt` (`CPT.BIN` Cinepak) to `tools/check_gpu_parity.py --suite extended`; all `10/10` extended cases pass (`work/astal/gpu-parity-auxc9ptc/report.json`), including `mode01-logo @900` (`mad=0.0000, 100.00% <= 8`), `mode03-bpt` (`mad=0.0000/0.0739/0.0310`), `mode05-cpt` (`mad=0.0000/0.0739/0.0310`), and `r22 @2400` (`mad` improved from `1.0060` to `0.4191`).
+  - Rebuilt Windows (`build/astal-windows/astal.exe`) and verified `boot.txt` (900f) under Wine (`work/astal/coverage-boot-frtyfuik/report.json`, `0` fallbacks, exact Linux/Wine parity).
+
 
 
 

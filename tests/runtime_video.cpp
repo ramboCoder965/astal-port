@@ -113,8 +113,8 @@ struct DualRunner {
         SDL_Quit();
     }
 
-    template <typename SetupFn>
-    void renderBoth(VideoFixture &fix, uint32_t cmdCount, SetupFn &&setup,
+    template <typename SetupFn, typename PostLineFn>
+    void renderBoth(VideoFixture &fix, uint32_t cmdCount, SetupFn &&setup, PostLineFn &&postLine,
                     std::vector<uint32_t> &swOut, std::vector<uint32_t> &gpuOut) {
         // Software pass
         {
@@ -150,6 +150,7 @@ struct DualRunner {
             for (uint32_t y = 0; y < kHeight; y++) {
                 r.RenderLine(y);
             }
+            postLine(r);
             r.EndFrame();
         }
 
@@ -197,9 +198,16 @@ struct DualRunner {
             for (uint32_t y = 0; y < kHeight; y++) {
                 r.RenderLine(y);
             }
+            postLine(r);
             r.EndFrame();
             gpu.Shutdown();
         }
+    }
+
+    template <typename SetupFn>
+    void renderBoth(VideoFixture &fix, uint32_t cmdCount, SetupFn &&setup,
+                    std::vector<uint32_t> &swOut, std::vector<uint32_t> &gpuOut) {
+        renderBoth(fix, cmdCount, setup, [](Renderer &) {}, swOut, gpuOut);
     }
 };
 
@@ -397,6 +405,42 @@ void testSpecialCcAndPostCcOffset(DualRunner &runner) {
     require(std::abs(withCc.r - 95) <= 1 && std::abs(withCc.b - 80) <= 1, "SFCCMD MSB=1 or post-CC offset mismatch");
 }
 
+// 5. VDP2 active-display register latching (VBLANK COAR write must not bleed into GPU frame)
+void testActiveDisplayRegLatch(DualRunner &runner) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(10, 10, 10));
+    for (uint32_t y = 0; y < kHeight; y++) {
+        for (uint32_t x = 0; x < 320; x++) {
+            fix.vram2[y * 512u + x] = 1u;
+        }
+    }
+
+    std::vector<uint32_t> swOut, gpuOut;
+    runner.renderBoth(
+        fix, 0,
+        [](Renderer &r) {
+            r.WriteVdp2Reg(0x00, 0x8000);
+            r.WriteVdp2Reg(0x0E, 0x0000);
+            r.WriteVdp2Reg(0x10, 0x4444);
+            r.WriteVdp2Reg(0x12, 0x4444);
+            r.WriteVdp2Reg(0x20, 0x0001); // NBG0
+            r.WriteVdp2Reg(0x28, 0x0012); // NBG0 256-col bitmap
+            r.WriteVdp2Reg(0x78, 0x0001);
+            r.WriteVdp2Reg(0x7C, 0x0001);
+            r.WriteVdp2Reg(0xF8, 0x0004);
+            r.WriteVdp2Reg(0x110, 0x0001); // CLOFEN: NBG0
+            r.WriteVdp2Reg(0x114, 16);     // COAR: +16 during active display
+        },
+        [](Renderer &r) {
+            // Simulate VBLANK-in fade update after line 223 before EndFrame()
+            r.WriteVdp2Reg(0x114, 48);
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 0, "VBLANK COAR write bled into GPU frame");
+    const Rgb px = unpackPixel(gpuOut[10u * kWidth + 10u]);
+    require(px.r == 96, "Expected active-display COAR (+16 -> 80+16=96), got VBLANK value");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -412,7 +456,8 @@ int main(int argc, char **argv) {
         testVdp1EdgeWrap(runner);
         testBgSpriteWindow(runner);
         testSpecialCcAndPostCcOffset(runner);
-        std::cout << "runtime_video: 4/4 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
+        testActiveDisplayRegLatch(runner);
+        std::cout << "runtime_video: 5/5 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
         return 0;
     } catch (const std::exception &ex) {
         std::cerr << "runtime_video: FAIL: " << ex.what() << "\n";

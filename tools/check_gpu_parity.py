@@ -99,6 +99,33 @@ CASES: tuple[ParityCase, ...] = (
         min_pct_within_8=99.5,
         suite='extended',
     ),
+    ParityCase(
+        name='mode01-logo',
+        movie='games/astal/movies/mode01-logo.txt',
+        frames=1300,
+        checkpoints=(900, 1200),
+        max_mad=0.1,
+        min_pct_within_8=99.9,
+        suite='extended',
+    ),
+    ParityCase(
+        name='mode03-bpt',
+        movie='games/astal/movies/mode03-bpt.txt',
+        frames=2400,
+        checkpoints=(1200, 1800, 2400),
+        max_mad=0.3,
+        min_pct_within_8=99.9,
+        suite='extended',
+    ),
+    ParityCase(
+        name='mode05-cpt',
+        movie='games/astal/movies/mode05-cpt.txt',
+        frames=2400,
+        checkpoints=(1200, 1800, 2400),
+        max_mad=0.3,
+        min_pct_within_8=99.9,
+        suite='extended',
+    ),
 )
 
 

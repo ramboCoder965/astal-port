@@ -373,10 +373,18 @@ index d571b30..48a2fb1 100644
      std::array<ColorOffset, 2> colorOffset;
      struct {
 diff --git a/video/renderer.cpp b/video/renderer.cpp
-index c9a99da..05c4301 100644
+index c9a99da..5aba8a2 100644
 --- a/video/renderer.cpp
 +++ b/video/renderer.cpp
-@@ -254,13 +254,14 @@ namespace {
+@@ -230,6 +230,7 @@ void Renderer::SetResolution(uint32 h, uint32 v, bool exclusive) {
+ }
+ 
+ void Renderer::BeginFrame() {
++    m_gpuRegs2 = m_regs2;
+     LayersBeginFrame();
+ }
+ 
+@@ -254,13 +255,14 @@ namespace {
      // framebuffer value: number of colour bits, priority field (lowest bit, number of bits), whether bit 15
      // is the shadow/window bit
      struct SpriteFormat {
@@ -395,7 +403,7 @@ index c9a99da..05c4301 100644
      };
  } // namespace
  
-@@ -279,6 +280,8 @@ bool Renderer::SpriteLine(uint32 y) {
+@@ -279,6 +281,8 @@ bool Renderer::SpriteLine(uint32 y) {
      m_sprite.priority.resize(width);
      m_sprite.special.resize(width);
      m_sprite.shadowOrWindow.resize(width);
@@ -404,7 +412,7 @@ index c9a99da..05c4301 100644
  
      // The framebuffer is narrower than a high resolution picture (each pixel shows twice), or twice as wide
      // as a normal one when it holds 8-bit pixels
-@@ -299,7 +302,7 @@ bool Renderer::SpriteLine(uint32 y) {
+@@ -299,7 +303,7 @@ bool Renderer::SpriteLine(uint32 y) {
          const uint32 xx = x << outputShift;
          const uint32 offset = (x << readShift) + y * regs1.fbSizeH;
          uint32 color = 0;
@@ -413,7 +421,7 @@ index c9a99da..05c4301 100644
          const uint16 word = static_cast<uint16>((fb[(offset * 2) & 0x3FFFE] << 8) | fb[((offset * 2) & 0x3FFFE) + 1]);
          if (window[xx]) {
              // (outside the sprite window: nothing)
-@@ -309,6 +312,7 @@ bool Renderer::SpriteLine(uint32 y) {
+@@ -309,6 +313,7 @@ bool Renderer::SpriteLine(uint32 y) {
              color = ConvertRGB555to888(Color555{word}).u32;
              priority = params.priorities[0];
              special = normal;
@@ -421,7 +429,7 @@ index c9a99da..05c4301 100644
          } else if (params.mixedFormat && (word & 0x8000)) {
              // (an RGB value that stands for no pixel)
          } else {
-@@ -321,6 +325,7 @@ bool Renderer::SpriteLine(uint32 y) {
+@@ -321,6 +326,7 @@ bool Renderer::SpriteLine(uint32 y) {
              }
              const uint32 colorData = raw & ((1u << format.colorBits) - 1);
              const uint32 priorityIndex = (raw >> format.priorityShift) & ((1u << format.priorityBits) - 1);
@@ -429,7 +437,7 @@ index c9a99da..05c4301 100644
              sow = format.shadowBit && (raw & 0x8000);
              // No pixel if everything but bit 15 is zero; a shadow if the colour is all ones but the lowest bit
              special = (raw & 0x7FFF) == 0                                ? transparent
-@@ -344,6 +349,8 @@ bool Renderer::SpriteLine(uint32 y) {
+@@ -344,6 +350,8 @@ bool Renderer::SpriteLine(uint32 y) {
              m_sprite.priority[xx + i] = priority;
              m_sprite.special[xx + i] = special;
              m_sprite.shadowOrWindow[xx + i] = sow;
@@ -438,7 +446,7 @@ index c9a99da..05c4301 100644
          }
      }
  
-@@ -382,17 +389,18 @@ void Renderer::ComposeLine(uint32 y) {
+@@ -382,17 +390,18 @@ void Renderer::ComposeLine(uint32 y) {
      uint32 *out = &m_framebuffer[y * width];
      m_lines++;
  
@@ -462,7 +470,7 @@ index c9a99da..05c4301 100644
      }
  
      const Color888 back{.u32 = m_backColor};
-@@ -444,12 +452,59 @@ void Renderer::ComposeLine(uint32 y) {
+@@ -444,12 +453,59 @@ void Renderer::ComposeLine(uint32 y) {
      const LayerLine *layers = m_layer;
      const bool spriteWindow = regs2.spriteParams.useSpriteWindow;
      const auto normal = static_cast<uint8>(SpriteSpecial::Normal);
@@ -526,7 +534,7 @@ index c9a99da..05c4301 100644
              topPriority = m_sprite.priority[x];
          }
          for (uint32 layer = kRBG0; layer <= 5u; layer++) {
-@@ -458,33 +513,61 @@ void Renderer::ComposeLine(uint32 y) {
+@@ -458,33 +514,61 @@ void Renderer::ComposeLine(uint32 y) {
              }
              const uint8 priority = layers[layer].priority[x];
              if (priority > topPriority) { // (earlier layers win ties)
@@ -608,7 +616,17 @@ index c9a99da..05c4301 100644
      }
  }
  
-@@ -682,8 +765,14 @@ void Renderer::GpuRow(uint32 row, uint32 y, bool otherField) {
+@@ -624,6 +708,9 @@ void Renderer::GpuLine(uint32 y) {
+     } else {
+         GpuRow(y, y, false);
+     }
++    if (y + 1 == m_height) {
++        m_gpuRegs2 = m_regs2;
++    }
+ }
+ 
+ void Renderer::GpuRow(uint32 row, uint32 y, bool otherField) {
+@@ -682,8 +769,14 @@ void Renderer::GpuRow(uint32 row, uint32 y, bool otherField) {
              NormalLine(layer - 2);
          }
          const LayerLine &mine = m_layer[layer];
@@ -624,7 +642,16 @@ index c9a99da..05c4301 100644
          }
          if (layer >= 2 && WideDots()) {
              SplitLine(layer - 2, row, line);
-@@ -768,6 +857,25 @@ void Renderer::GpuEndFrame() {
+@@ -716,7 +809,7 @@ void Renderer::SplitLine(uint32 layer, uint32 row, uint32 *line) const {
+ 
+ void Renderer::GpuEndFrame() {
+     const Vdp1Regs &regs1 = m_regs1;
+-    const Vdp2Regs &regs2 = m_regs2;
++    const Vdp2Regs &regs2 = m_gpuRegs2;
+     const SpriteParams &params = regs2.spriteParams;
+     Frame &frame = m_frame;
+     if (m_spriteWindowImage.size() == static_cast<size_t>(LineWidth()) * m_height && m_onGpuFrame) {
+@@ -768,6 +861,25 @@ void Renderer::GpuEndFrame() {
              frame.colorOffset[i][1] = on ? static_cast<int16_t>(bit::sign_extend<9>(offset.g)) : 0;
              frame.colorOffset[i][2] = on ? static_cast<int16_t>(bit::sign_extend<9>(offset.b)) : 0;
          }
@@ -651,10 +678,18 @@ index c9a99da..05c4301 100644
      }
      frame.events.clear();
 diff --git a/video/renderer.h b/video/renderer.h
-index 8d5af83..4203277 100644
+index 8d5af83..9efca90 100644
 --- a/video/renderer.h
 +++ b/video/renderer.h
-@@ -329,6 +329,8 @@ private:
+@@ -233,6 +233,7 @@ private:
+     std::vector<float> m_floorLines;   // 8 floats a line (FloorLine), by line of a field
+     std::vector<uint8> m_vram2Image;   // VDP2 video memory as it was at the end of the frame
+     bool m_bothFields = true; // of an interlaced picture, draw the other field's lines too every frame
++    Vdp2Regs m_gpuRegs2{};    // active-display VDP2 registers latched before VBLANK
+     void GpuEndFrame();
+ 
+     void ComposeLine(uint32 y);
+@@ -329,6 +330,8 @@ private:
          std::vector<uint8> priority;       // 0: no pixel
          std::vector<uint8> special;        // SpriteSpecial
          std::vector<uint8> shadowOrWindow; // the sprite data's shadow / window bit
