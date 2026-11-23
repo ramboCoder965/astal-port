@@ -939,6 +939,32 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - Software vs GPU `@f2400` regression matrix (`--internal-scale 1 --output 320x224`): `R11` `MAD=0.0385` (`99.854%` <=8), `R41` `MAD=0.0339` (`99.933%` <=8), `R42` `MAD=0.0240` (`99.967%` <=8), `R64` `MAD=1.1199` (`96.914%` <=8, remaining delta from unimplemented GPU BG sprite-window cutout).
 - **Mednafen `R12`/`R22` reference status**: Mednafen Saturn lacks headless stage-jump input scripting/RAM-cheat CLI automation for arbitrary mid-game stages, so `R12`/`R22` Software-vs-GPU parity is verified while direct Mednafen frame-locked `R12`/`R22` captures remain an open human/interactive check (`docs/HUMAN_CHECKS.md`).
 
+### GPU BG Sprite-Window Cutout, VDP1 13-Bit Signed Edge Wrap (`R64`), and `scenes-play/` Parity Sweep
+
+- **GPU-mode per-pixel BG sprite-window cutout (`tools/patches/satrecomp-vdp2-color-calc.patch`, reverse-check verified)**:
+  - `video/layers.cpp`: In `Renderer::WindowLine`, when `m_gpu` is active and `set.enabled[2]` (sprite window) is set, bits `4` (`0x10`, cut when `!shadowBit`) or `5` (`0x20`, cut when `shadowBit`) are deferred into `out[x]` instead of reading an empty `m_sprite.shadowOrWindow`. CPU-side cutout checks in `NormalLine` and `RotationLine` mask with `& 1u` so deferred GPU bits do not suppress CPU BG rendering.
+  - `video/renderer.cpp`: `Renderer::GpuRow` packs `win[x] & 0x30u` alongside priority (`bits 0..2`) and CC enable (`bit 3`) into the BG layer alpha byte.
+  - `video/shaders/compose.frag` (+ regenerated `video/shaders.inc`): Added `bgCutBySpriteWindow(a, shadowBit)` and applied it to `rbg0` (when not `floorLayer`) and `nbg0..nbg3`.
+- **VDP1 13-bit signed edge-delta wrap in GPU mode (`video/vdp1.cpp`, `Renderer::Vdp1AddQuad`)**:
+  - **Root cause (`R64 @f3600`, `MAD=29.3029`)**: `SATRECOMP_VDP1_DUMP=3214` revealed `cmd 00100` (`type 1` scaled sprite, `40x40`, `colr 19E0`, `A=(-1668,-2814)`, `C=(2869,1724)`). Its edge span `dy = 4538` exceeds VDP1's 13-bit signed delta range (`[-4096, +4095]`); `Rail::Begin` (`video/counters.h:343`) wraps deltas with `bit::sign_extend<13>(4538) = -3654`, walking upward off-screen (`0` pixels drawn), whereas `Vdp1AddQuad` previously stretched the 40x40 sprite across the full 320x224 frame.
+  - **Fix**: Applied `bit::sign_extend<13>` edge-delta wrapping (`A->D`, `B->C`, and `A->B`/`D->C` when `>= 4096`) in `Vdp1AddQuad`.
+- **Verification**:
+  - Linux (`build/astal-dev/astal`) & MinGW-w64 Windows (`build/astal-windows/astal.exe`) compiled cleanly.
+  - `boot.txt` (`900`f): Linux (`work/astal/coverage-boot-slq1kiz4/report.json`) retains `hash_log_sha256=60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7` (`0` fallbacks); Wine `--wine-reference` (`work/astal/coverage-boot-tl3ile4n/report.json`, `0` fallbacks) passes with exact parity.
+  - `R64` Software vs GPU (`--internal-scale 1 --output 320x224`): `@f2400` `MAD=1.1199` (`96.914% <=8`), `@f3000` `MAD=0.6852` (`97.054% <=8`), `@f3600` `MAD=0.5072` (`97.522% <=8`, `mean_bias_rgb=[0.004, 0.005, -0.001]`, down from `MAD=29.3029` / `51.752% <=8`).
+  - `31/31` Python unit tests pass.
+  - **10-stage `scenes-play/` Software vs GPU `@f2400` parity sweep** (`--internal-scale 1 --output 320x224`, `SATRECOMP_TEST_WRITES=637:060DBB82:0004`):
+    - `r13`: `MAD=0.2369` (`99.978% <=8`), `warns=[]`
+    - `r14`: `MAD=0.0285` (`99.955% <=8`), `warns=[]`
+    - `r21`: `MAD=0.0240` (`99.967% <=8`), `warns=[]`
+    - `r23`: `MAD=0.0387` (`99.940% <=8`), `warns=[]`
+    - `r24`: `MAD=1.3934` (`95.893% <=8`), `warns=[]`
+    - `r31`: `MAD=0.4353` (`99.478% <=8`), `warns=[video: composition (colour calculation): 152544 lines drawn without something they ask for]` (extended/gradation CC in *The River of Dreams* — logged as next Milestone 3 follow-up)
+    - `r33`: `MAD=0.0394` (`99.957% <=8`), `warns=[]`
+    - `r43`: `MAD=0.1721` (`99.957% <=8`), `warns=[]`
+    - `r51`: `MAD=0.0240` (`99.967% <=8`), `warns=[]`
+    - `r53`: `MAD=0.1476` (`99.566% <=8`), `warns=[]`
+
 
 
 
