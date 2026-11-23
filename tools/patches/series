@@ -1,0 +1,16 @@
+# Ordered satrecomp patch series applied on top of pinned commit b258214c29e12186ba85e4a8984a0407ea9d9479.
+satrecomp-slave-scu-mask.patch
+satrecomp-generator-args.patch
+satrecomp-silent-checks.patch
+satrecomp-cd-selector-readback.patch
+satrecomp-coverage-writes.patch
+satrecomp-per-user-backup.patch
+satrecomp-astal-bindings.patch
+satrecomp-gamepad-slots.patch
+satrecomp-test-invulnerable.patch
+satrecomp-vdp2-color-calc.patch
+satrecomp-z-frame-pacing-interp.patch
+satrecomp-zz-resolution-scaling.patch
+satrecomp-zzz-widescreen.patch
+satrecomp-zzzz-controllers-input.patch
+satrecomp-zzzzz-frontend-disc-audio.patch

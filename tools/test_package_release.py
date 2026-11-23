@@ -102,6 +102,17 @@ class PackageReleaseTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 package_windows(root=root, windows_build=build, out_dir=Path(tmp) / 'out', strip_tool='')
 
+    def test_patch_series_matches_patch_directory(self):
+        patch_dir = Path(__file__).resolve().parent / 'patches'
+        series_lines = [
+            line.strip()
+            for line in (patch_dir / 'series').read_text(encoding='utf-8').splitlines()
+            if line.strip() and not line.strip().startswith('#')
+        ]
+        disk_patches = sorted(p.name for p in patch_dir.glob('*.patch'))
+        self.assertEqual(sorted(series_lines), disk_patches)
+        self.assertEqual(len(series_lines), len(set(series_lines)))
+
 
 if __name__ == '__main__':
     unittest.main()

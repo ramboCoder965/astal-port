@@ -17,13 +17,17 @@ checkout saturnkit https://github.com/vs-sr-dev/saturnkit.git 3e03fb9f838b229d95
 checkout saturn-recomp https://github.com/callumjenkins/saturn-recomp.git 2c162134c6fb5eb1c66596d9c30226089aed33c5
 checkout SDL https://github.com/libsdl-org/SDL.git f00dc919ca35b9756316e86c4777392de442f9b2
 checkout zlib https://github.com/madler/zlib.git 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
-for patch in "$(pwd)"/tools/patches/*.patch; do
+while IFS= read -r name || [ -n "$name" ]; do
+    case "$name" in
+        ''|'#'*) continue ;;
+    esac
+    patch="$(pwd)/tools/patches/$name"
     if git -C third_party/eval/satrecomp apply --check "$patch" 2>/dev/null; then
         git -C third_party/eval/satrecomp apply "$patch"
     else
         git -C third_party/eval/satrecomp apply --reverse --check "$patch"
     fi
-done
+done < "$(pwd)/tools/patches/series"
 cmake -S third_party/eval/SDL -B build/SDL -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$(pwd)/work/deps/SDL" -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
 cmake --build build/SDL --parallel 4

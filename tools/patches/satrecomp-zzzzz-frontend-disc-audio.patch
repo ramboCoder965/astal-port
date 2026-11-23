@@ -567,7 +567,7 @@ index e5febf8..7dc426c 100644
 +
  } // namespace port
 diff --git a/port/main.cpp b/port/main.cpp
-index d9567ea..11817b3 100644
+index 21dadf4..11817b3 100644
 --- a/port/main.cpp
 +++ b/port/main.cpp
 @@ -2,6 +2,7 @@
@@ -578,33 +578,7 @@ index d9567ea..11817b3 100644
  #include "hud.h"
  #include "pictures.h"
  #include "port.h"
-@@ -29,6 +30,25 @@
- #include <SDL3/SDL_main.h> // (the game is a library whose SDL_main its activity calls: port/android.cpp)
- #endif
- 
-+namespace {
-+std::filesystem::path DefaultUserDataDir() {
-+#ifdef _WIN32
-+    if (const char *appdata = std::getenv("APPDATA"); appdata && *appdata) {
-+        return std::filesystem::path(appdata) / "Astal";
-+    }
-+    return std::filesystem::path("Astal");
-+#else
-+    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
-+        return std::filesystem::path(xdg) / "astal";
-+    }
-+    if (const char *home = std::getenv("HOME"); home && *home) {
-+        return std::filesystem::path(home) / ".local" / "share" / "astal";
-+    }
-+    return std::filesystem::path("astal");
-+#endif
-+}
-+} // namespace
-+
- #include <algorithm>
- #include <cstdlib>
- #include <map>
-@@ -178,6 +198,17 @@ static void RegisterPortFeatures() {
+@@ -197,6 +198,17 @@ static void RegisterPortFeatures() {
                               "When On, automatically opens the pause menu if an active Player 1 or Player 2 controller "
                               "disconnects mid-game. Off (default): gameplay continues without pausing.",
                               0, {"Off", "On"}});
@@ -622,7 +596,7 @@ index d9567ea..11817b3 100644
  }
  
  // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
-@@ -251,6 +282,18 @@ void Port::SetWideSplitsOn() {
+@@ -270,6 +282,18 @@ void Port::SetWideSplitsOn() {
  }
  
  bool Port::OpenDiscFiles() {
@@ -641,33 +615,7 @@ index d9567ea..11817b3 100644
      if (!discFiles.Open(opt.discPath)) {
          fprintf(stderr, "Cannot read '%s' as a Saturn disc image\n", opt.discPath.c_str());
          return false;
-@@ -357,13 +400,19 @@ bool Port::Init() {
-     smpc.STE = true;
-     sat.SMPC.LoadPersistentData(smpc);
- 
-+    if (opt.settingsPath.empty() && !opt.headless) {
-+        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
-+    }
-     if (opt.backupPath.empty()) {
--        // The game always gets backup memory. Without --backup it is a fresh one that is thrown away at exit
--        // (tests: every run starts the same).
--        opt.backupPath = (std::filesystem::temp_directory_path() /
--                          ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
--                             .string();
--        temporaryBackup = true;
-+        if (!opt.headless) {
-+            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
-+        } else {
-+            // Headless runs without --backup get a fresh temporary image thrown away at exit.
-+            opt.backupPath = (std::filesystem::temp_directory_path() /
-+                              ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
-+                                 .string();
-+            temporaryBackup = true;
-+        }
-     }
-     {
-         std::error_code ec;
-@@ -571,6 +620,16 @@ bool Port::Init() {
+@@ -596,6 +620,16 @@ bool Port::Init() {
      auto &sat = *saturn;
      satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
      RegisterPortFeatures();
@@ -684,33 +632,7 @@ index d9567ea..11817b3 100644
      // Widescreen CLI flags (--widescreen / --aspect W:H) override settings.ini; otherwise preserve --features / settings.ini.
      std::string initFeatures = opt.features;
      if (opt.aspect > 1.34f) {
-@@ -612,13 +671,19 @@ bool Port::Init() {
-     }
-     satrecomp::hle::Install(sat, std::move(image));
- 
-+    if (opt.settingsPath.empty() && !opt.headless) {
-+        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
-+    }
-     if (opt.backupPath.empty()) {
--        // The game always gets backup memory. Without --backup it is a fresh one that is thrown away at exit
--        // (tests: every run starts the same).
--        opt.backupPath = (std::filesystem::temp_directory_path() /
--                          ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
--                             .string();
--        temporaryBackup = true;
-+        if (!opt.headless) {
-+            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
-+        } else {
-+            // Headless runs without --backup get a fresh temporary image thrown away at exit.
-+            opt.backupPath = (std::filesystem::temp_directory_path() /
-+                              ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
-+                                 .string();
-+            temporaryBackup = true;
-+        }
-     }
-     {
-         std::error_code ec;
-@@ -905,6 +970,14 @@ void Port::RunFrame() {
+@@ -936,6 +970,14 @@ void Port::RunFrame() {
          }
      }
  
@@ -725,7 +647,7 @@ index d9567ea..11817b3 100644
      // (tests: --menu FRAME:KEYS[:shot.png]: the menu opened at that frame and those buttons pressed in it)
      if (!menuTest.empty() && strtoull(menuTest.c_str(), nullptr, 10) == frame) {
          const size_t first = menuTest.find(':'), second = menuTest.find(':', first + 1);
-@@ -1508,7 +1581,8 @@ void Port::Shutdown() {
+@@ -1539,7 +1581,8 @@ void Port::Shutdown() {
  
  static void Usage(const char *argv0) {
      fprintf(stderr,
@@ -735,7 +657,7 @@ index d9567ea..11817b3 100644
              "  --bios BIOS.bin        start through a Saturn BIOS image instead of the native BIOS\n"
              "  --extra-disc GAME.cue  another disc of the game: files not on --disc are read from it\n"
              "  --soundtrack DIR       a custom soundtrack's folder (its songs.txt names the files; port/soundtrack.h)\n"
-@@ -1579,6 +1653,10 @@ int main(int argc, char **argv) {
+@@ -1610,6 +1653,10 @@ int main(int argc, char **argv) {
          };
          if (a == "--bios") {
              o.biosPath = next();
@@ -746,7 +668,7 @@ index d9567ea..11817b3 100644
          } else if (a == "--disc") {
              o.discPath = next();
          } else if (a == "--extra-disc") {
-@@ -1680,8 +1758,18 @@ int main(int argc, char **argv) {
+@@ -1711,8 +1758,18 @@ int main(int argc, char **argv) {
          }
      }
      if (o.discPath.empty()) {
