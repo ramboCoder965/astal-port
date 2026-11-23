@@ -34,7 +34,7 @@ def build_and_run(root, build, link, core, flags, output_index, source_name, exe
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, default=Path('build/astal-dev'))
-    parser.add_argument('--test', choices=('all', 'cd', 'video', 'input'), default='all')
+    parser.add_argument('--test', choices=('all', 'cd', 'video', 'input', 'disc'), default='all')
     parser.add_argument('--allow-no-gpu', action='store_true')
     parser.add_argument('--wine', type=Path)
     parser.add_argument('--wine-prefix', type=Path)
@@ -67,6 +67,9 @@ def main():
                       wine=args.wine, wine_prefix=args.wine_prefix, video_driver='offscreen', extra_args=extra)
     if args.test in ('all', 'input'):
         build_and_run(root, build, link, core, flags, output, 'runtime_input.cpp', 'runtime_input',
+                      wine=args.wine, wine_prefix=args.wine_prefix, video_driver='dummy')
+    if args.test in ('all', 'disc'):
+        build_and_run(root, build, link, core, flags, output, 'runtime_disc.cpp', 'runtime_disc',
                       wine=args.wine, wine_prefix=args.wine_prefix, video_driver='dummy')
 
 

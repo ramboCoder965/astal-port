@@ -1,0 +1,822 @@
+diff --git a/launcher/src/description.cpp b/launcher/src/description.cpp
+index c7a92f6..546953b 100644
+--- a/launcher/src/description.cpp
++++ b/launcher/src/description.cpp
+@@ -8,6 +8,7 @@
+ 
+ #include "../../port/bindings.h"
+ #include "../../port/disc_image.h"
++#include "../../port/disc_verify.h"
+ 
+ #include <algorithm>
+ #include <cctype>
+@@ -136,6 +137,12 @@ launcher::FileCheck check_disc(const std::string& path) {
+         check.message = "This isn't a disc image. Choose the .chd or .cue file (or an .iso).";
+         return check;
+     }
++    if (std::strcmp(LAUNCHER_DISC_PRODUCT, "MK-81019") == 0) {
++        const port::DiscVerifyResult verify = port::VerifyAstal3SDisc(path);
++        check.result = verify.ok ? Result::Good : Result::NotUsable;
++        check.message = verify.reason;
++        return check;
++    }
+     char header[256];
+     if (!read_disc_header(path, header)) {
+         check.result = Result::NotUsable;
+diff --git a/port/disc_verify.h b/port/disc_verify.h
+new file mode 100644
+index 0000000..52570c9
+--- /dev/null
++++ b/port/disc_verify.h
+@@ -0,0 +1,397 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Strict two-track SHA-256 verification for Astal (USA) (3S) disc images and settings.ini caching.
++#pragma once
++
++#include "../recomp-common/settings.h"
++
++#include <algorithm>
++#include <array>
++#include <cctype>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <system_error>
++#include <vector>
++
++namespace port {
++
++inline constexpr uint64_t kAstal3STrack1Size = 615464304ull;
++inline constexpr uint64_t kAstal3STrack2Size = 21344400ull;
++inline constexpr const char *kAstal3STrack1Sha256 =
++    "7a5292f0f1752adde56e469828476caa5d0f20201c0bc93449113e2e04acbea0";
++inline constexpr const char *kAstal3STrack2Sha256 =
++    "f183038bcb718d53055a2345ab6b169ce963d8fc3f3f39c8904c6cd8afa84e81";
++
++// Standard FIPS 180-4 SHA-256 (zero external dependencies).
++class Sha256 {
++public:
++    Sha256() { Reset(); }
++
++    void Reset() {
++        m_state = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
++                   0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
++        m_totalBytes = 0;
++        m_bufLen = 0;
++    }
++
++    void Update(const uint8_t *data, size_t len) {
++        m_totalBytes += len;
++        size_t offset = 0;
++        if (m_bufLen > 0) {
++            const size_t take = std::min(len, 64u - m_bufLen);
++            std::memcpy(m_buf.data() + m_bufLen, data, take);
++            m_bufLen += take;
++            offset += take;
++            if (m_bufLen == 64) {
++                Transform(m_buf.data());
++                m_bufLen = 0;
++            }
++        }
++        while (offset + 64 <= len) {
++            Transform(data + offset);
++            offset += 64;
++        }
++        if (offset < len) {
++            m_bufLen = len - offset;
++            std::memcpy(m_buf.data(), data + offset, m_bufLen);
++        }
++    }
++
++    std::string FinalHex() {
++        const uint64_t totalBits = m_totalBytes * 8ull;
++        uint8_t pad[72]{};
++        pad[0] = 0x80;
++        const size_t padLen = (m_bufLen < 56) ? (56 - m_bufLen) : (120 - m_bufLen);
++        Update(pad, padLen);
++        uint8_t lenBytes[8];
++        for (int i = 0; i < 8; i++) {
++            lenBytes[i] = static_cast<uint8_t>((totalBits >> ((7 - i) * 8)) & 0xFFu);
++        }
++        Update(lenBytes, 8);
++
++        static constexpr char kHex[] = "0123456789abcdef";
++        std::string out(64, '0');
++        for (int i = 0; i < 8; i++) {
++            const uint32_t v = m_state[i];
++            for (int j = 0; j < 8; j++) {
++                out[i * 8 + j] = kHex[(v >> ((7 - j) * 4)) & 0xFu];
++            }
++        }
++        return out;
++    }
++
++    static std::string HashBytes(const uint8_t *data, size_t len) {
++        Sha256 s;
++        s.Update(data, len);
++        return s.FinalHex();
++    }
++
++    static bool HashFile(const std::filesystem::path &path, std::string &outHex) {
++        FILE *f = std::fopen(path.string().c_str(), "rb");
++        if (!f) {
++            return false;
++        }
++        Sha256 s;
++        std::vector<uint8_t> buf(1u << 20);
++        for (;;) {
++            const size_t n = std::fread(buf.data(), 1, buf.size(), f);
++            if (n > 0) {
++                s.Update(buf.data(), n);
++            }
++            if (n < buf.size()) {
++                const bool err = std::ferror(f) != 0;
++                std::fclose(f);
++                if (err) {
++                    return false;
++                }
++                break;
++            }
++        }
++        outHex = s.FinalHex();
++        return true;
++    }
++
++private:
++    static inline uint32_t RotR(uint32_t x, uint32_t n) { return (x >> n) | (x << (32u - n)); }
++
++    void Transform(const uint8_t block[64]) {
++        static constexpr uint32_t kK[64] = {
++            0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
++            0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
++            0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
++            0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
++            0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
++            0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
++            0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
++            0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
++        };
++        uint32_t w[64];
++        for (int i = 0; i < 16; i++) {
++            w[i] = (static_cast<uint32_t>(block[i * 4]) << 24) |
++                   (static_cast<uint32_t>(block[i * 4 + 1]) << 16) |
++                   (static_cast<uint32_t>(block[i * 4 + 2]) << 8) |
++                   static_cast<uint32_t>(block[i * 4 + 3]);
++        }
++        for (int i = 16; i < 64; i++) {
++            const uint32_t s0 = RotR(w[i - 15], 7) ^ RotR(w[i - 15], 18) ^ (w[i - 15] >> 3);
++            const uint32_t s1 = RotR(w[i - 2], 17) ^ RotR(w[i - 2], 19) ^ (w[i - 2] >> 10);
++            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
++        }
++        uint32_t a = m_state[0], b = m_state[1], c = m_state[2], d = m_state[3];
++        uint32_t e = m_state[4], f = m_state[5], g = m_state[6], h = m_state[7];
++        for (int i = 0; i < 64; i++) {
++            const uint32_t s1 = RotR(e, 6) ^ RotR(e, 11) ^ RotR(e, 25);
++            const uint32_t ch = (e & f) ^ ((~e) & g);
++            const uint32_t temp1 = h + s1 + ch + kK[i] + w[i];
++            const uint32_t s0 = RotR(a, 2) ^ RotR(a, 13) ^ RotR(a, 22);
++            const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
++            const uint32_t temp2 = s0 + maj;
++            h = g;
++            g = f;
++            f = e;
++            e = d + temp1;
++            d = c;
++            c = b;
++            b = a;
++            a = temp1 + temp2;
++        }
++        m_state[0] += a;
++        m_state[1] += b;
++        m_state[2] += c;
++        m_state[3] += d;
++        m_state[4] += e;
++        m_state[5] += f;
++        m_state[6] += g;
++        m_state[7] += h;
++    }
++
++    std::array<uint32_t, 8> m_state{};
++    std::array<uint8_t, 64> m_buf{};
++    uint64_t m_totalBytes = 0;
++    size_t m_bufLen = 0;
++};
++
++struct DiscVerifyResult {
++    bool ok = false;
++    std::string reason;
++    std::string track1Sha256;
++    std::string track2Sha256;
++    uint64_t track1Size = 0;
++    uint64_t track2Size = 0;
++    int64_t track1Mtime = 0;
++    int64_t track2Mtime = 0;
++};
++
++inline bool ParseCueTrackPaths(const std::filesystem::path &cuePath,
++                               std::vector<std::filesystem::path> &outTracks) {
++    outTracks.clear();
++    std::ifstream cue(cuePath);
++    if (!cue) {
++        return false;
++    }
++    std::string line;
++    while (std::getline(cue, line)) {
++        std::istringstream in(line);
++        std::string word;
++        in >> word;
++        std::string upper = word;
++        for (char &ch : upper) {
++            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
++        }
++        if (upper == "FILE") {
++            const size_t open = line.find('"');
++            const size_t close = line.rfind('"');
++            std::string name;
++            if (open != std::string::npos && close > open) {
++                name = line.substr(open + 1, close - open - 1);
++            } else {
++                in >> name;
++            }
++            if (!name.empty()) {
++                outTracks.push_back(cuePath.parent_path() / name);
++            }
++        }
++    }
++    return true;
++}
++
++inline int64_t FileMtimeTicks(const std::filesystem::path &path) {
++    std::error_code ec;
++    const auto ft = std::filesystem::last_write_time(path, ec);
++    if (ec) {
++        return 0;
++    }
++    return static_cast<int64_t>(ft.time_since_epoch().count());
++}
++
++inline DiscVerifyResult VerifyAstal3SDisc(
++    const std::string &cuePathStr,
++    const std::string &expectedT1Sha256 = kAstal3STrack1Sha256,
++    const std::string &expectedT2Sha256 = kAstal3STrack2Sha256,
++    uint64_t expectedT1Size = kAstal3STrack1Size,
++    uint64_t expectedT2Size = kAstal3STrack2Size) {
++    DiscVerifyResult res;
++    std::error_code ec;
++    const std::filesystem::path cuePath(cuePathStr);
++    if (!std::filesystem::is_regular_file(cuePath, ec)) {
++        res.reason = "Missing .cue file: " + cuePathStr;
++        return res;
++    }
++    std::string ext = cuePath.extension().string();
++    for (char &ch : ext) {
++        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
++    }
++    if (ext != ".cue") {
++        res.reason = "Only the 2-track BIN/CUE image of Astal (USA) (3S) is supported (select the .cue file).";
++        return res;
++    }
++    std::vector<std::filesystem::path> tracks;
++    if (!ParseCueTrackPaths(cuePath, tracks)) {
++        res.reason = "Cannot read .cue file: " + cuePathStr;
++        return res;
++    }
++    if (tracks.size() != 2) {
++        res.reason = "Expected 2 tracks in " + cuePath.filename().string() + ", found " +
++                     std::to_string(tracks.size()) + ". Only Astal (USA) (3S) is supported.";
++        return res;
++    }
++    for (size_t i = 0; i < 2; i++) {
++        if (!std::filesystem::is_regular_file(tracks[i], ec)) {
++            res.reason = "Missing Track " + std::to_string(i + 1) + " file: " + tracks[i].string();
++            return res;
++        }
++    }
++    res.track1Size = std::filesystem::file_size(tracks[0], ec);
++    if (ec) {
++        res.reason = "Cannot stat Track 1 file: " + tracks[0].string();
++        return res;
++    }
++    res.track2Size = std::filesystem::file_size(tracks[1], ec);
++    if (ec) {
++        res.reason = "Cannot stat Track 2 file: " + tracks[1].string();
++        return res;
++    }
++    res.track1Mtime = FileMtimeTicks(tracks[0]);
++    res.track2Mtime = FileMtimeTicks(tracks[1]);
++
++    if (expectedT1Size > 0 && res.track1Size != expectedT1Size) {
++        res.reason = "Disc Track 1 size (" + std::to_string(res.track1Size) +
++                     " bytes) does not match Astal (USA) (3S). Only Astal (USA) (3S) is supported.";
++        return res;
++    }
++    if (expectedT2Size > 0 && res.track2Size != expectedT2Size) {
++        res.reason = "Disc Track 2 size (" + std::to_string(res.track2Size) +
++                     " bytes) does not match Astal (USA) (3S). Only Astal (USA) (3S) is supported.";
++        return res;
++    }
++
++    // Hash Track 2 (21 MB) first for fast rejection of 1S/2S, then verify Track 1 (615 MB) as well so
++    // the error message accurately distinguishes 1S/2S from an unrelated disc.
++    if (!Sha256::HashFile(tracks[1], res.track2Sha256)) {
++        res.reason = "Failed to read Track 2 file: " + tracks[1].string();
++        return res;
++    }
++    if (!Sha256::HashFile(tracks[0], res.track1Sha256)) {
++        res.reason = "Failed to read Track 1 file: " + tracks[0].string();
++        return res;
++    }
++
++    const bool t1Ok = (res.track1Sha256 == expectedT1Sha256);
++    const bool t2Ok = (res.track2Sha256 == expectedT2Sha256);
++    if (t1Ok && t2Ok) {
++        res.ok = true;
++        res.reason = "Astal (USA) (3S) verified (Track 1 and Track 2 SHA-256 match).";
++        return res;
++    }
++    if (t1Ok && !t2Ok) {
++        res.reason = "Track 1 matches Astal (USA), but Track 2 does not match canonical Astal (USA) (3S) "
++                     "(likely 1S or 2S). Only Astal (USA) (3S) is supported.";
++        return res;
++    }
++    res.reason = "Disc Track 1 does not match Astal (USA) (3S). Only Astal (USA) (3S) is supported.";
++    return res;
++}
++
++inline bool IsDiscCacheValid(const std::string &settingsPath, const std::string &cuePathStr) {
++    if (settingsPath.empty() || cuePathStr.empty()) {
++        return false;
++    }
++    recomp::Ini ini(settingsPath);
++    ini.load();
++    if (ini.get("disc", "verified_3s") != "1") {
++        return false;
++    }
++    std::error_code ec;
++    const std::filesystem::path saved(ini.get("disc", "path"));
++    const std::filesystem::path given(cuePathStr);
++    if (saved.empty() || !std::filesystem::exists(given, ec) || !std::filesystem::equivalent(saved, given, ec)) {
++        return false;
++    }
++    std::vector<std::filesystem::path> tracks;
++    if (!ParseCueTrackPaths(given, tracks) || tracks.size() != 2) {
++        return false;
++    }
++    const uint64_t t1Size = std::filesystem::file_size(tracks[0], ec);
++    if (ec) return false;
++    const uint64_t t2Size = std::filesystem::file_size(tracks[1], ec);
++    if (ec) return false;
++    const int64_t t1Mtime = FileMtimeTicks(tracks[0]);
++    const int64_t t2Mtime = FileMtimeTicks(tracks[1]);
++    return ini.get("disc", "t1_size") == std::to_string(t1Size) &&
++           ini.get("disc", "t2_size") == std::to_string(t2Size) &&
++           ini.get("disc", "t1_mtime") == std::to_string(t1Mtime) &&
++           ini.get("disc", "t2_mtime") == std::to_string(t2Mtime);
++}
++
++inline void SaveVerifiedDiscToSettings(const std::string &settingsPath, const std::string &cuePathStr,
++                                       const DiscVerifyResult &res) {
++    if (settingsPath.empty() || !res.ok) {
++        return;
++    }
++    std::error_code ec;
++    const std::filesystem::path sp(settingsPath);
++    if (sp.has_parent_path()) {
++        std::filesystem::create_directories(sp.parent_path(), ec);
++    }
++    recomp::Ini ini(settingsPath);
++    ini.load();
++    const std::filesystem::path absPath = std::filesystem::weakly_canonical(cuePathStr, ec);
++    ini.set("disc", "path", ec ? cuePathStr : absPath.string());
++    ini.set("disc", "verified_3s", "1");
++    ini.set("disc", "t1_size", std::to_string(res.track1Size));
++    ini.set("disc", "t2_size", std::to_string(res.track2Size));
++    ini.set("disc", "t1_mtime", std::to_string(res.track1Mtime));
++    ini.set("disc", "t2_mtime", std::to_string(res.track2Mtime));
++    ini.save();
++}
++
++inline bool LoadVerifiedDiscFromSettings(const std::string &settingsPath, std::string &outDiscPath) {
++    outDiscPath.clear();
++    if (settingsPath.empty()) {
++        return false;
++    }
++    recomp::Ini ini(settingsPath);
++    ini.load();
++    const std::string saved = ini.get("disc", "path");
++    if (saved.empty()) {
++        return false;
++    }
++    if (IsDiscCacheValid(settingsPath, saved)) {
++        outDiscPath = saved;
++        return true;
++    }
++    const DiscVerifyResult res = VerifyAstal3SDisc(saved);
++    if (res.ok) {
++        SaveVerifiedDiscToSettings(settingsPath, saved, res);
++        outDiscPath = saved;
++        return true;
++    }
++    return false;
++}
++
++} // namespace port
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index e5febf8..7dc426c 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -2,6 +2,7 @@
+ // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
+ // Windowed frontend: SDL3 window, audio and input around Port::RunFrame().
+ #include "bindings.h"
++#include "disc_verify.h"
+ #include "frame_pacer.h"
+ #include "game.h"
+ #include "hud.h"
+@@ -343,6 +344,7 @@ int RunWindowed(Port &port) {
+         SDL_OpenURL(url.c_str());
+     };
+     bool silent = false;
++    float appliedGain = -1.0f;
+     {
+         const SDL_AudioSpec spec{SDL_AUDIO_S16, 2, 44100};
+         audio.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+@@ -929,9 +931,14 @@ int RunWindowed(Port &port) {
+             port.pad[1] = pads[1];
+         }
+ 
+-        if (audio.stream && silent != port.menu.muted) {
++        if (audio.stream) {
+             silent = port.menu.muted;
+-            SDL_SetAudioStreamGain(audio.stream, silent ? 0.0f : 1.0f);
++            const int masterIdx = std::clamp(satrecomp::FeatureValue("audio_master_volume"), 0, 10);
++            const float targetGain = silent ? 0.0f : static_cast<float>(100 - masterIdx * 10) / 100.0f;
++            if (targetGain != appliedGain) {
++                appliedGain = targetGain;
++                SDL_SetAudioStreamGain(audio.stream, appliedGain);
++            }
+         }
+         if (port.menu.IsOpen()) {
+             // The game's picture as it was, with the menu over it
+@@ -1134,4 +1141,102 @@ int RunWindowed(Port &port) {
+     return 0;
+ }
+ 
++bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDiscPath) {
++    outDiscPath.clear();
++    const bool didInit = SDL_Init(SDL_INIT_VIDEO);
++    if (!didInit) {
++        fprintf(stderr, "Astal first-run setup requires a display or --disc <Astal (USA) (3S).cue>: %s\n", SDL_GetError());
++        return false;
++    }
++
++    SDL_Window *win = SDL_CreateWindow("Astal - Select Disc Image", 640, 240, SDL_WINDOW_HIDDEN);
++    SDL_ShowSimpleMessageBox(
++        SDL_MESSAGEBOX_INFORMATION,
++        "Astal - First-Run Setup",
++        "Select your own Astal (USA) (3S) disc image (.cue).\n\n"
++        "Both Track 1 and Track 2 SHA-256 hashes will be verified.\n"
++        "Only the Astal (USA) (3S) release is supported.",
++        win);
++
++    struct DialogState {
++        std::mutex mu;
++        bool done = false;
++        std::string chosen;
++    };
++
++    const SDL_DialogFileFilter filters[] = {
++        {"Saturn CUE Sheet (*.cue)", "cue"},
++        {"All files", "*"},
++    };
++
++    for (;;) {
++        DialogState state;
++        SDL_ShowOpenFileDialog(
++            [](void *userdata, const char *const *filelist, int /*filter*/) {
++                auto *s = static_cast<DialogState *>(userdata);
++                std::lock_guard<std::mutex> lock(s->mu);
++                if (filelist && filelist[0]) {
++                    s->chosen = filelist[0];
++                }
++                s->done = true;
++            },
++            &state,
++            win,
++            filters,
++            2,
++            nullptr,
++            false);
++
++        for (;;) {
++            SDL_Event ev;
++            while (SDL_PollEvent(&ev)) {
++            }
++            {
++                std::lock_guard<std::mutex> lock(state.mu);
++                if (state.done) {
++                    break;
++                }
++            }
++            SDL_Delay(16);
++        }
++
++        if (state.chosen.empty()) {
++            if (win) SDL_DestroyWindow(win);
++            SDL_QuitSubSystem(SDL_INIT_VIDEO);
++            return false;
++        }
++
++        const DiscVerifyResult verify = VerifyAstal3SDisc(state.chosen);
++        if (verify.ok) {
++            SaveVerifiedDiscToSettings(settingsPath, state.chosen, verify);
++            outDiscPath = state.chosen;
++            if (win) SDL_DestroyWindow(win);
++            SDL_QuitSubSystem(SDL_INIT_VIDEO);
++            return true;
++        }
++
++        fprintf(stderr, "Disc verification failed: %s\n", verify.reason.c_str());
++        const SDL_MessageBoxButtonData buttons[] = {
++            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Choose Another"},
++            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"},
++        };
++        const std::string body = verify.reason + "\n\nSelected file:\n" + state.chosen;
++        const SDL_MessageBoxData box{
++            SDL_MESSAGEBOX_ERROR,
++            win,
++            "Unsupported Disc Image",
++            body.c_str(),
++            2,
++            buttons,
++            nullptr,
++        };
++        int buttonId = 0;
++        if (!SDL_ShowMessageBox(&box, &buttonId) || buttonId != 1) {
++            if (win) SDL_DestroyWindow(win);
++            SDL_QuitSubSystem(SDL_INIT_VIDEO);
++            return false;
++        }
++    }
++}
++
+ } // namespace port
+diff --git a/port/main.cpp b/port/main.cpp
+index d9567ea..11817b3 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -2,6 +2,7 @@
+ // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
+ // satrecomp port entry point: sets up the Saturn hardware, attaches the recompiled game code and runs it,
+ // either in a window (frontend_sdl.cpp) or headless for tests and tools.
++#include "disc_verify.h"
+ #include "hud.h"
+ #include "pictures.h"
+ #include "port.h"
+@@ -29,6 +30,25 @@
+ #include <SDL3/SDL_main.h> // (the game is a library whose SDL_main its activity calls: port/android.cpp)
+ #endif
+ 
++namespace {
++std::filesystem::path DefaultUserDataDir() {
++#ifdef _WIN32
++    if (const char *appdata = std::getenv("APPDATA"); appdata && *appdata) {
++        return std::filesystem::path(appdata) / "Astal";
++    }
++    return std::filesystem::path("Astal");
++#else
++    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
++        return std::filesystem::path(xdg) / "astal";
++    }
++    if (const char *home = std::getenv("HOME"); home && *home) {
++        return std::filesystem::path(home) / ".local" / "share" / "astal";
++    }
++    return std::filesystem::path("astal");
++#endif
++}
++} // namespace
++
+ #include <algorithm>
+ #include <cstdlib>
+ #include <map>
+@@ -178,6 +198,17 @@ static void RegisterPortFeatures() {
+                              "When On, automatically opens the pause menu if an active Player 1 or Player 2 controller "
+                              "disconnects mid-game. Off (default): gameplay continues without pausing.",
+                              0, {"Off", "On"}});
++    static const std::initializer_list<const char *> kVolumeChoices = {
++        "100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "0%"};
++    game.features.push_back({"audio_master_volume", "Audio", "Master volume",
++                             "Overall output volume (100% default). Adjusted on the host audio stream without changing game emulation.",
++                             0, kVolumeChoices});
++    game.features.push_back({"audio_cd_volume", "Audio", "CD audio volume",
++                             "CD-DA music track volume (100% default = bit-exact hardware pass-through).",
++                             0, kVolumeChoices});
++    game.features.push_back({"audio_sfx_volume", "Audio", "Sound chip volume",
++                             "SCSP sound effects and streamed music volume (100% default = bit-exact hardware pass-through).",
++                             0, kVolumeChoices});
+ }
+ 
+ // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
+@@ -251,6 +282,18 @@ void Port::SetWideSplitsOn() {
+ }
+ 
+ bool Port::OpenDiscFiles() {
++    if (std::strcmp(GAME_DISC_PRODUCT, "MK-81019") == 0) {
++        if (!IsDiscCacheValid(opt.settingsPath, opt.discPath)) {
++            const DiscVerifyResult verify = VerifyAstal3SDisc(opt.discPath);
++            if (!verify.ok) {
++                fprintf(stderr, "Disc verification failed: %s\n", verify.reason.c_str());
++                return false;
++            }
++            if (!opt.settingsPath.empty() && !opt.headless) {
++                SaveVerifiedDiscToSettings(opt.settingsPath, opt.discPath, verify);
++            }
++        }
++    }
+     if (!discFiles.Open(opt.discPath)) {
+         fprintf(stderr, "Cannot read '%s' as a Saturn disc image\n", opt.discPath.c_str());
+         return false;
+@@ -357,13 +400,19 @@ bool Port::Init() {
+     smpc.STE = true;
+     sat.SMPC.LoadPersistentData(smpc);
+ 
++    if (opt.settingsPath.empty() && !opt.headless) {
++        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++    }
+     if (opt.backupPath.empty()) {
+-        // The game always gets backup memory. Without --backup it is a fresh one that is thrown away at exit
+-        // (tests: every run starts the same).
+-        opt.backupPath = (std::filesystem::temp_directory_path() /
+-                          ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
+-                             .string();
+-        temporaryBackup = true;
++        if (!opt.headless) {
++            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
++        } else {
++            // Headless runs without --backup get a fresh temporary image thrown away at exit.
++            opt.backupPath = (std::filesystem::temp_directory_path() /
++                              ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
++                                 .string();
++            temporaryBackup = true;
++        }
+     }
+     {
+         std::error_code ec;
+@@ -571,6 +620,16 @@ bool Port::Init() {
+     auto &sat = *saturn;
+     satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
+     RegisterPortFeatures();
++    if (opt.settingsPath.empty() && !opt.headless) {
++        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++    }
++    if (!opt.settingsPath.empty()) {
++        std::error_code ec;
++        const std::filesystem::path sp(opt.settingsPath);
++        if (sp.has_parent_path()) {
++            std::filesystem::create_directories(sp.parent_path(), ec);
++        }
++    }
+     // Widescreen CLI flags (--widescreen / --aspect W:H) override settings.ini; otherwise preserve --features / settings.ini.
+     std::string initFeatures = opt.features;
+     if (opt.aspect > 1.34f) {
+@@ -612,13 +671,19 @@ bool Port::Init() {
+     }
+     satrecomp::hle::Install(sat, std::move(image));
+ 
++    if (opt.settingsPath.empty() && !opt.headless) {
++        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++    }
+     if (opt.backupPath.empty()) {
+-        // The game always gets backup memory. Without --backup it is a fresh one that is thrown away at exit
+-        // (tests: every run starts the same).
+-        opt.backupPath = (std::filesystem::temp_directory_path() /
+-                          ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
+-                             .string();
+-        temporaryBackup = true;
++        if (!opt.headless) {
++            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
++        } else {
++            // Headless runs without --backup get a fresh temporary image thrown away at exit.
++            opt.backupPath = (std::filesystem::temp_directory_path() /
++                              ("satrecomp-backup-" + std::to_string(static_cast<long long>(getpid())) + ".bin"))
++                                 .string();
++            temporaryBackup = true;
++        }
+     }
+     {
+         std::error_code ec;
+@@ -905,6 +970,14 @@ void Port::RunFrame() {
+         }
+     }
+ 
++#ifdef SATRECOMP_OWN_MACHINE
++    if (saturn) {
++        const int cdIdx = std::clamp(satrecomp::FeatureValue("audio_cd_volume"), 0, 10);
++        const int sfxIdx = std::clamp(satrecomp::FeatureValue("audio_sfx_volume"), 0, 10);
++        saturn->Sound().cdVolumePct = 100 - cdIdx * 10;
++        saturn->Sound().sfxVolumePct = 100 - sfxIdx * 10;
++    }
++#endif
+     // (tests: --menu FRAME:KEYS[:shot.png]: the menu opened at that frame and those buttons pressed in it)
+     if (!menuTest.empty() && strtoull(menuTest.c_str(), nullptr, 10) == frame) {
+         const size_t first = menuTest.find(':'), second = menuTest.find(':', first + 1);
+@@ -1508,7 +1581,8 @@ void Port::Shutdown() {
+ 
+ static void Usage(const char *argv0) {
+     fprintf(stderr,
+-            "Usage: %s --disc GAME.chd|GAME.cue|GAME.iso [options]\n"
++            "Usage: %s [--disc GAME.cue] [options]\n"
++            "  --verify-disc GAME.cue verify both track SHA-256 hashes against Astal (USA) (3S) and exit\n"
+             "  --bios BIOS.bin        start through a Saturn BIOS image instead of the native BIOS\n"
+             "  --extra-disc GAME.cue  another disc of the game: files not on --disc are read from it\n"
+             "  --soundtrack DIR       a custom soundtrack's folder (its songs.txt names the files; port/soundtrack.h)\n"
+@@ -1579,6 +1653,10 @@ int main(int argc, char **argv) {
+         };
+         if (a == "--bios") {
+             o.biosPath = next();
++        } else if (a == "--verify-disc") {
++            const port::DiscVerifyResult verify = port::VerifyAstal3SDisc(next());
++            fprintf(verify.ok ? stdout : stderr, "%s: %s\n", verify.ok ? "OK" : "ERROR", verify.reason.c_str());
++            return verify.ok ? 0 : 1;
+         } else if (a == "--disc") {
+             o.discPath = next();
+         } else if (a == "--extra-disc") {
+@@ -1680,8 +1758,18 @@ int main(int argc, char **argv) {
+         }
+     }
+     if (o.discPath.empty()) {
+-        Usage(argv[0]);
+-        return 2;
++        if (o.headless) {
++            Usage(argv[0]);
++            return 2;
++        }
++        if (o.settingsPath.empty()) {
++            o.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++        }
++        if (!port::LoadVerifiedDiscFromSettings(o.settingsPath, o.discPath)) {
++            if (!port::RunFirstRunDiscPicker(o.settingsPath, o.discPath)) {
++                return 0;
++            }
++        }
+     }
+     if (!p.Init()) {
+         return 1;
+diff --git a/port/port.h b/port/port.h
+index f5a05a6..c4452e7 100644
+--- a/port/port.h
++++ b/port/port.h
+@@ -195,6 +195,9 @@ void VideoStatsReport();
+ 
+ // Windowed frontend (SDL3). Returns the process exit code.
+ int RunWindowed(Port &port);
++// First-run SDL3 disc picker: asks for Astal (USA) (3S) .cue, verifies both track SHA-256 hashes,
++// saves verified path to settingsPath, and returns true on success.
++bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDiscPath);
+ 
+ #ifdef __ANDROID__
+ // Android (port/android.cpp): the game's folder and log, which its activity says, before anything else
+diff --git a/sound/chip.cpp b/sound/chip.cpp
+index 02f84ad..03b38da 100644
+--- a/sound/chip.cpp
++++ b/sound/chip.cpp
+@@ -559,11 +559,17 @@ void Chip::Step(uint32 i) {
+ 
+     // The finished voice into the output: directly, and what the DSP made of the inputs
+     const uint32 finished = (i - 6) & 31;
+-    Mix(s7.output, s7.directSendLevel, s7.directPan);
++    const sint32 voiceOut = (sfxVolumePct == 100) ? static_cast<sint32>(s7.output)
++                                                  : (static_cast<sint32>(s7.output) * sfxVolumePct) / 100;
++    Mix(voiceOut, s7.directSendLevel, s7.directPan);
+     if (finished < 16) {
+-        Mix(dsp.effectOut[finished], s7.effectSendLevel, s7.effectPan);
++        const sint32 effOut = (sfxVolumePct == 100) ? static_cast<sint32>(dsp.effectOut[finished])
++                                                    : (static_cast<sint32>(dsp.effectOut[finished]) * sfxVolumePct) / 100;
++        Mix(effOut, s7.effectSendLevel, s7.effectPan);
+     } else if (finished < 18) {
+-        Mix(dsp.audioInOut[finished & 1], s7.effectSendLevel, s7.effectPan);
++        const sint32 cdOut = (cdVolumePct == 100) ? static_cast<sint32>(dsp.audioInOut[finished & 1])
++                                                  : (static_cast<sint32>(dsp.audioInOut[finished & 1]) * cdVolumePct) / 100;
++        Mix(cdOut, s7.effectSendLevel, s7.effectPan);
+     } else if (finished == 31) {
+         Finish();
+     }
+diff --git a/sound/chip.h b/sound/chip.h
+index 8cb2204..77d13b4 100644
+--- a/sound/chip.h
++++ b/sound/chip.h
+@@ -202,6 +202,9 @@ public:
+     bool (*cdAudioSource)(sint16 &left, sint16 &right) = nullptr;
+     bool linearInterpolation = true;
+     bool emit = true; // (false: samples are made but onSample is not called)
++    // Optional presentation volume scaling (0..100; 100 = bit-exact hardware pass-through).
++    int sfxVolumePct = 100;
++    int cdVolumePct = 100;
+ 
+     // --- state (public for the generation code's helpers and for comparison with a reference) ---
+     uint8 *m_WRAM;

@@ -22,7 +22,10 @@ uint16_t g_prevRound = 0;
 uint16_t g_prevStage = 0;
 bool g_sceneCutThisTick = false;
 bool g_vhsTriggered = false;
+bool g_skipLogosTriggered = false;
 bool g_debugWasEnabled = false;
+bool g_unlockWasEnabled = false;
+bool g_jpWasEnabled = false;
 bool g_registered = false;
 
 // Widescreen runtime hook tracking (zero writes when widescreen is off).
@@ -378,7 +381,10 @@ void OnState(satrecomp::Archive &ar) {
     ar.Mark(0x4153544Cu);
     ar.Pod(g_prevMode);
     ar.Pod(g_vhsTriggered);
+    ar.Pod(g_skipLogosTriggered);
     ar.Pod(g_debugWasEnabled);
+    ar.Pod(g_unlockWasEnabled);
+    ar.Pod(g_jpWasEnabled);
     astal::VisualTestOnState(ar);
 }
 
@@ -396,32 +402,51 @@ void OnFrame() {
 
     ApplyWidescreenHooks();
 
-    const bool anyEnabled = satrecomp::FeatureOn("alt_title") ||
-                            satrecomp::FeatureOn("vhs_logo") ||
-                            satrecomp::FeatureOn("debug_display") ||
-                            satrecomp::FeatureOn("unlock_stage_select") ||
-                            satrecomp::FeatureOn("jp_difficulty");
-    if (!anyEnabled && !g_debugWasEnabled) {
+    const bool altTitleOn = satrecomp::FeatureOn("alt_title");
+    const bool vhsLogoOn = satrecomp::FeatureOn("vhs_logo");
+    const bool skipLogosOn = satrecomp::FeatureOn("skip_logos");
+    const bool debugOn = satrecomp::FeatureOn("debug_display");
+    const bool unlockOn = satrecomp::FeatureOn("unlock_stage_select");
+    const bool jpOn = satrecomp::FeatureOn("jp_difficulty");
+    const bool anyEnabled = altTitleOn || vhsLogoOn || skipLogosOn || debugOn || unlockOn || jpOn;
+    if (!anyEnabled && !g_debugWasEnabled && !g_unlockWasEnabled && !g_jpWasEnabled) {
         g_prevMode = mode;
         return;
     }
 
-    if (satrecomp::FeatureOn("vhs_logo") && !g_vhsTriggered && g_prevMode == 0 && mode == 2) {
+    if (vhsLogoOn && !g_vhsTriggered && g_prevMode == 0 && mode == 2) {
         satrecomp::SetRam16(astal::kModeWord, 1);
         satrecomp::SetRam16(astal::kModeStateWord, 0);
         satrecomp::SetRam16(astal::kModeSubstateWord, 0);
         g_vhsTriggered = true;
         mode = 1;
+    } else if (skipLogosOn && !g_skipLogosTriggered && g_prevMode == 0 && mode == 2) {
+        const uint16_t targetTitle = altTitleOn ? 4u : 8u;
+        satrecomp::SetRam16(astal::kModeWord, targetTitle);
+        satrecomp::SetRam16(astal::kModeStateWord, 0);
+        satrecomp::SetRam16(astal::kModeSubstateWord, 0);
+        satrecomp::SetRam16(astal::kTitleResultWord, 1);
+        g_skipLogosTriggered = true;
+        mode = targetTitle;
     }
 
-    if (satrecomp::FeatureOn("alt_title") && mode == 8 && g_prevMode != 8) {
+    if (skipLogosOn && mode == 9 && g_prevMode != 9) {
+        const uint16_t targetTitle = altTitleOn ? 4u : 8u;
+        satrecomp::SetRam16(astal::kModeWord, targetTitle);
+        satrecomp::SetRam16(astal::kModeStateWord, 0);
+        satrecomp::SetRam16(astal::kModeSubstateWord, 0);
+        satrecomp::SetRam16(astal::kTitleResultWord, 1);
+        mode = targetTitle;
+    }
+
+    if (altTitleOn && mode == 8 && g_prevMode != 8) {
         satrecomp::SetRam16(astal::kModeWord, 4);
         satrecomp::SetRam16(astal::kModeStateWord, 0);
         satrecomp::SetRam16(astal::kModeSubstateWord, 0);
         mode = 4;
     }
 
-    if (satrecomp::FeatureOn("debug_display")) {
+    if (debugOn) {
         if (mode != 0) {
             satrecomp::SetRam16(astal::kDebugDisplayWord, 1);
             g_debugWasEnabled = true;
@@ -431,21 +456,45 @@ void OnFrame() {
         g_debugWasEnabled = false;
     }
 
-    if (satrecomp::FeatureOn("unlock_stage_select") && mode == 8) {
-        satrecomp::SetRam32(astal::kSecretModeFlag, 1);
-        satrecomp::SetRam32(astal::kStageSelectUnlockedFlag, 1);
+    if (unlockOn) {
+        if (mode == 8) {
+            satrecomp::SetRam32(astal::kSecretModeFlag, 1);
+            satrecomp::SetRam32(astal::kStageSelectUnlockedFlag, 1);
+            g_unlockWasEnabled = true;
+        }
+    } else if (g_unlockWasEnabled) {
+        if (mode == 8) {
+            satrecomp::SetRam32(astal::kSecretModeFlag, 0);
+            satrecomp::SetRam32(astal::kStageSelectUnlockedFlag, 0);
+        }
+        g_unlockWasEnabled = false;
     }
 
-    if (satrecomp::FeatureOn("jp_difficulty") && (mode == 5 || mode == 6)) {
-        uint8_t *maxHp = satrecomp::Ram(astal::kMaxHpByte);
-        uint8_t *curHp = satrecomp::Ram(astal::kCurrentHpByte);
-        if (maxHp && curHp && *maxHp == 3) {
-            *maxHp = 5;
-            if (*curHp > 0 && *curHp <= 3) {
-                *curHp = static_cast<uint8_t>(*curHp + 2);
+    if (jpOn) {
+        if (mode == 5 || mode == 6) {
+            uint8_t *maxHp = satrecomp::Ram(astal::kMaxHpByte);
+            uint8_t *curHp = satrecomp::Ram(astal::kCurrentHpByte);
+            if (maxHp && curHp && *maxHp == 3) {
+                *maxHp = 5;
+                if (*curHp > 0 && *curHp <= 3) {
+                    *curHp = static_cast<uint8_t>(*curHp + 2);
+                }
+            }
+            satrecomp::SetRam32(astal::kContinuesUsedLong, 0);
+            g_jpWasEnabled = true;
+        }
+    } else if (g_jpWasEnabled) {
+        if (mode == 5 || mode == 6) {
+            uint8_t *maxHp = satrecomp::Ram(astal::kMaxHpByte);
+            uint8_t *curHp = satrecomp::Ram(astal::kCurrentHpByte);
+            if (maxHp && curHp && *maxHp == 5) {
+                *maxHp = 3;
+                if (*curHp > 3) {
+                    *curHp = 3;
+                }
             }
         }
-        satrecomp::SetRam32(astal::kContinuesUsedLong, 0);
+        g_jpWasEnabled = false;
     }
 
     g_prevMode = mode;
@@ -493,6 +542,13 @@ void satrecomp::RegisterGame() {
         "Extras",
         "Japanese difficulty",
         "Use the Japanese release's 5 life points and unlimited continues instead of the USA 3 HP and 1 continue limit.",
+        0,
+    });
+    game.features.push_back({
+        "skip_logos",
+        "Extras",
+        "Skip opening logos",
+        "Skip the opening artwork (APT.BIN) and soft-reset Sega logo (R91.BIN) straight to the title screen (next boot).",
         0,
     });
     astal::RegisterVisualTest();

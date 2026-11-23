@@ -121,3 +121,21 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   2. **Matching menu glyphs**: Open the in-game menu (`Esc` / `Select+Start` / `L3`) with each pad connected and confirm hints and `Controls -> P1 Gamepad` show PlayStation glyphs (`Cross`, `Circle`, `Square`, `Triangle`, `L1/R1/L2/R2`, `Options`, `Share`/`Create`) for DS4/DualSense and Xbox glyphs (`A/B/X/Y`, `LB/RB/LT/RT`, `Menu`, `View`) for Xbox.
   3. **Hotplug & Pause on disconnect**: Enable `Controls -> Pause on disconnect = On`. Disconnect and reconnect P1 (and P2 in 2P bird mode) mid-game; confirm disconnecting pauses with a notice, P2 stays in slot 2 when P1 disconnects, and reconnecting resumes control seamlessly.
   4. **Rebinding & per-device-type persistence**: Rebind a button on DualSense and a different button on Xbox via `Controls -> P1 Gamepad`; restart and swap pads to confirm each device type keeps its own saved layout in `settings.ini`. Confirm P2 keyboard (`T/G/F/H`, `V/B/N`, `R/Y`, `Right Shift`) can still enter the two-controller Secret Mode code in Options and control the 2P bird. Confirm no rumble occurs.
+
+## Milestone 8 — First-Run Flow, Overlay Menu, Audio Volumes & Restored Content
+
+- **Commands to run**:
+  - First-run flow (no `--disc` argument): `./build/astal-dev/astal` (Linux) or `build/astal-windows/astal.exe` (Windows).
+  - Verify disc directly via CLI: `./build/astal-dev/astal --verify-disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"` (and try a `1S`/`2S` `.cue` to confirm rejection).
+- **What to look for**:
+  1. **First-run disc picker**: Launching without `--disc` prompts to select `Astal (USA) (3S).cue` via the native OS file dialog. Selecting a `1S`/`2S` or non-3S file displays a clear rejection message and lets you choose another file; selecting `Astal (USA) (3S).cue` verifies both track SHA-256 hashes, saves the path in `<user_data>/settings.ini`, and boots directly on subsequent launches without prompting again.
+  2. **Overlay menu & settings persistence**: Open the overlay menu (`Esc` / `F1` / `Select`) and confirm all sections (`Display`, `Audio`, `Controls`, `Extras`, plus Save/Load State slots) are navigable and persist across restarts in `~/.local/share/astal/settings.ini` (Linux) / `%APPDATA%\Astal\settings.ini` (Windows).
+  3. **Audio volumes**: Adjust `Audio -> Master volume`, `CD audio volume`, and `Sound chip volume` live and confirm audible attenuation (and full volume at `100%`).
+  4. **Restored content & QoL (`Extras`, all OFF by default)**:
+     - `Alternate title screen`: boots into unused `TIT.BIN` (`mode 04`) with full stage select (rounds, bosses, cutscenes) and extended sound test.
+     - `Alternate VHS Sega logo`: plays unused `LOG.BIN` (`mode 01`) on startup.
+     - `Developer debug display`: toggles resident debug text & VBlank/HCNT bar live.
+     - `Unlock Secret Mode and Stage Select`: unlocks Secret Mode & Stage Select on the normal title screen without entering the two-controller codes.
+     - `Japanese difficulty`: grants 5 life points on the HUD and unlimited continues.
+     - `Skip opening logos`: skips `APT.BIN` and soft-reset `R91.BIN` straight to the title screen.
+     - **Save states**: save and load a state in gameplay via the overlay menu (`Save state` / `Load state`) and confirm clean restoration.
