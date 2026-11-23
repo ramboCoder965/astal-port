@@ -1212,6 +1212,22 @@ Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at
   - MinGW-w64 Windows cross-build (`build/astal-windows/astal.exe`) compiled and linked cleanly; headless/muted Wine smoke test (`boot.txt` 900f) verified exact Wine-vs-Linux hash parity.
   - Human per-stage visual/playtest check logged in `docs/HUMAN_CHECKS.md`.
 
+## Milestone 7 — Controllers & Input (DS4 / DualSense / Xbox, Hotplug, 8-Way Stick & Rebinding UI)
+
+- **Implementation (`third_party/eval/satrecomp/port/input_config.h`, `port/main.cpp`, `port/menu.{h,cpp}`, `port/frontend_sdl.cpp`, exported to `tools/patches/satrecomp-zzzz-controllers-input.patch`, `809` lines, reverse-check verified)**:
+  - **Community mapping DB**: `RunWindowed()` invokes `recomp::AddGamepadMappings()` on startup for both the executable directory and the user settings directory (`gamecontrollerdb.txt`).
+  - **Device recognition & matching menu glyphs**: `DetectPadDeviceType()` recognizes DualShock 4, DualSense, and Xbox controllers (`SDL_GetGamepadType()` + name fallback) and formats both menu hints (`MenuHintStrings`) and Controls rows (`PadInputGlyph`) using matching PlayStation (`Cross/Circle/Square/Triangle/L1/R1/L2/R2/Options/Share/Create`) or Xbox (`A/B/X/Y/LB/RB/LT/RT/Menu/View`) labels.
+  - **Radial deadzone + 8-way gate**: Replaced square axis threshold in `ReadGamepad()` with `StickTo8Way()` (`10000 / 32767` ≈ `30.5%` radial deadzone + eight `45°` sectors) alongside the physical D-pad.
+  - **Hotplug & Pause on disconnect**: Refactored stable P1/P2 hotplug slots into `GamepadSlotManager` (`slots[2]`, `slotIds[2]`, `slotTypes[2]`, `extraPads`), wired the opt-in `pause_on_disconnect` (`Controls`, `Off|On`, default `Off`) feature to open the pause menu with a player-specific notice when an active P1/P2 controller disconnects mid-game.
+  - **Full in-game rebinding UI & per-device persistence**: Added `Controls` menu page (`P1 Gamepad`, `P1 Keyboard`, `P2 Gamepad`, `P2 Keyboard`, `Reset controls to defaults`) with live key/button/trigger capture (`Esc` cancels) and per-device-type persistence (`LoadBindingsForDevice` / `SaveBindingsForDevice` writing `[gamepad1.ds4]`, `[gamepad1.dualsense]`, `[gamepad1.xbox]`, `[keyboard1]`, `[keyboard2]` while preserving unrelated `settings.ini` sections). Confirmed zero rumble calls in codebase.
+- **Verification**:
+  - **SDL3 virtual joystick C++ acceptance test (`tests/runtime_input.cpp`, `python3 tools/check_runtime.py --test all`)**:
+    - `runtime_input`: **`4/4` tests passed** covering DS4/DualSense/Xbox detection & glyphs, radial deadzone + 8-way gate across all 8 sectors, action-based default mappings + P2 keyboard coexistence, and SDL3 virtual joystick add, input isolation, live remap, per-device-type save/reload, remove (slot 0 disconnect without shifting P2), and re-add (refilling lowest free slot with independent device profile).
+    - `runtime_cd`: PASS; `runtime_video`: `10/10` PASS (`gpu=yes`).
+  - `python3 -m unittest discover -s tools -p 'test_*.py'`: `40/40` PASS (including `test_gamepad_slots.py`).
+  - MinGW-w64 Windows cross-build (`build/astal-windows/astal.exe`) compiled and linked cleanly; headless/muted Wine smoke test (`boot.txt` 900f) verified exact Wine-vs-Linux hash parity.
+  - Human check with real DualShock 4, DualSense, and Xbox pads over USB and Bluetooth logged in `docs/HUMAN_CHECKS.md`.
+
 
 
 

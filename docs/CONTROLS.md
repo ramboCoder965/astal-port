@@ -91,3 +91,12 @@ Player 2 bindings must remain accessible on keyboard (even when only one gamepad
 - **Automatic P1/P2 Slot Assignment (`tools/patches/satrecomp-gamepad-slots.patch`)**: First connected gamepad assigns to P1 (`slots[0]`), second assigns to P2 (`slots[1]`), any additional pads go to `extraPads` without stealing P1/P2. Disconnecting P1 leaves P2 in `slots[1]` (never shifts P2 to P1); reconnecting fills the lowest free slot. Connecting a second controller does not auto-enable Astal's 2P bird mode (player 2 still takes off/lands with `A`).
 - **Keyboard P1**: Arrows (`Up/Down/Left/Right`), `Return` (`Start`), `Z/X/C` (`A/B/C`), `A/S/D` (`X/Y/Z`), `Q/E` (`L/R`).
 - **Keyboard P2**: `T/G/F/H` (`Up/Down/Left/Right`), `Right Shift` (`Start`), `V/B/N` (`A/B/C`), `M/,/.` (`X/Y/Z`), `R/Y` (`L/R`) — always active alongside connected gamepads.
+
+### Milestone 7 Controller & Input Features (`tools/patches/satrecomp-zzzz-controllers-input.patch`)
+
+- **Community Mapping Database**: Loads `gamecontrollerdb.txt` from the executable folder and user settings folder via `recomp::AddGamepadMappings()` on startup.
+- **Device Recognition & Matching Menu Glyphs**: Recognizes DualShock 4, DualSense, and Xbox controllers (`SDL_GetGamepadType()` + name fallback) and displays matching button glyphs (`Cross/Circle/Square/Triangle/L1/R1/L2/R2/Options/Share/Create` vs `A/B/X/Y/LB/RB/LT/RT/Menu/View`) in menu hints and the Controls rebinding UI.
+- **Radial Deadzone & 8-Way Stick Gate**: Left stick input passes through a radial deadzone (`10000 / 32767` ≈ `30.5%`) and 8-sector (`45°`) angular gate (`StickTo8Way`) driving the Saturn D-pad alongside the physical D-pad.
+- **Pause on Disconnect**: Opt-in `Controls -> Pause on disconnect` (`Off` default, `On` opens the pause menu with a player-specific disconnect note when an active P1 or P2 controller disconnects mid-game).
+- **Full In-Game Rebinding UI & Per-Device Persistence**: `Controls -> P1/P2 Gamepad` and `P1/P2 Keyboard` (plus `Reset controls to defaults`) capture any key, gamepad button, or trigger live (`Esc` cancels) and save per device type (`[gamepad1.ds4]`, `[gamepad1.dualsense]`, `[gamepad1.xbox]`, `[keyboard1]`, `[keyboard2]`) in `settings.ini` without disturbing other sections.
+- **No Rumble**: Rumble is absent in the original Saturn release and is not enabled or called anywhere.

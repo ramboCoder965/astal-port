@@ -109,3 +109,15 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   2. **HUD anchoring**: Confirm the bottom HUD (lives, P1/P2 apples & trays, center crystal gauge, 1P/2P label, bird oval) stays at its original 1:1 pixel size with left/right groups anchored flush to the left and right edges.
   3. **4:3-only scenes stay cleanly pillarboxed**: Confirm logos (`LOG.BIN`), opening artwork (`APT.BIN`), Cinepak cutscenes (`BPT.BIN`, `CPT.BIN`), title/menus (`R94`, `TIT.BIN`), clear demos (`R19..R49`), and all 6 single-screen boss arenas (`R14`, `R24`, `R33`, `R43`, `R53`, `R64`) display with clean black side bars and no unmapped VRAM artifacts.
   4. **Gameplay & controls**: Play through stages in 16:9 and 16:10 on Linux and real Windows hardware to confirm enemy spawning, sprite visibility at screen edges, and camera clamping feel natural.
+
+## Milestone 7 — Controllers & Input (DS4 / DualSense / Xbox, Hotplug & Rebinding)
+
+- **Commands to run**:
+  - Linux: `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"`
+  - Windows: `build/astal-windows/astal.exe --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"`
+  - Optional: place a current `gamecontrollerdb.txt` next to the binary or `settings.ini` to test community mapping loading.
+- **What to look for (test DualShock 4, DualSense, and Xbox pads over USB and Bluetooth on both Linux and Windows)**:
+  1. **Default action mapping**: Confirm Jump = South (`Cross`/`A`), Attack/Grab = West (`Square`/`X`), Bird command = East (`Circle`/`B`), `X/Y/Z` = North + Bumpers, `L/R` = Triggers, `Start` = Options/Menu, and both D-pad and left stick (with radial deadzone and 8-way gate) move Astal cleanly without accidental diagonals.
+  2. **Matching menu glyphs**: Open the in-game menu (`Esc` / `Select+Start` / `L3`) with each pad connected and confirm hints and `Controls -> P1 Gamepad` show PlayStation glyphs (`Cross`, `Circle`, `Square`, `Triangle`, `L1/R1/L2/R2`, `Options`, `Share`/`Create`) for DS4/DualSense and Xbox glyphs (`A/B/X/Y`, `LB/RB/LT/RT`, `Menu`, `View`) for Xbox.
+  3. **Hotplug & Pause on disconnect**: Enable `Controls -> Pause on disconnect = On`. Disconnect and reconnect P1 (and P2 in 2P bird mode) mid-game; confirm disconnecting pauses with a notice, P2 stays in slot 2 when P1 disconnects, and reconnecting resumes control seamlessly.
+  4. **Rebinding & per-device-type persistence**: Rebind a button on DualSense and a different button on Xbox via `Controls -> P1 Gamepad`; restart and swap pads to confirm each device type keeps its own saved layout in `settings.ini`. Confirm P2 keyboard (`T/G/F/H`, `V/B/N`, `R/Y`, `Right Shift`) can still enter the two-controller Secret Mode code in Options and control the 2P bird. Confirm no rumble occurs.

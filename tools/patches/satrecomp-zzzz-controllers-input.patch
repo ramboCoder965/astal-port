@@ -1,0 +1,809 @@
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index d749a88..e5febf8 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -5,11 +5,13 @@
+ #include "frame_pacer.h"
+ #include "game.h"
+ #include "hud.h"
++#include "input_config.h"
+ #include "png_write.h"
+ #include "port.h"
+ #include "shading.h"
+ #include "touch.h"
+ 
++#include "../recomp-common/gamepads.h"
+ #include "../video/gpu.h"
+ #include "../video/renderer.h"
+ 
+@@ -68,21 +70,18 @@ namespace {
+     }
+ 
+     uint16_t ReadGamepad(SDL_Gamepad *gp, int player) {
+-        const int kDead = 16000; // how far a stick or a trigger must go to count
++        const int kTriggerDead = 16000; // trigger threshold
+         uint16_t pad = 0;
+         for (int action = 0; action < ActionCount(); action++) {
+             const PadInput input = g_bindings.pad[player][action];
+             if ((input.button >= 0 && SDL_GetGamepadButton(gp, static_cast<SDL_GamepadButton>(input.button))) ||
+-                (input.axis >= 0 && SDL_GetGamepadAxis(gp, static_cast<SDL_GamepadAxis>(input.axis)) > kDead)) {
++                (input.axis >= 0 && SDL_GetGamepadAxis(gp, static_cast<SDL_GamepadAxis>(input.axis)) > kTriggerDead)) {
+                 pad |= ActionBits(action);
+             }
+         }
+-        const int x = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX);
+-        const int y = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
+-        if (x < -kDead) pad |= kPadLeft;
+-        if (x > kDead) pad |= kPadRight;
+-        if (y < -kDead) pad |= kPadUp;
+-        if (y > kDead) pad |= kPadDown;
++        const int16_t lx = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTX);
++        const int16_t ly = SDL_GetGamepadAxis(gp, SDL_GAMEPAD_AXIS_LEFTY);
++        pad |= StickTo8Way(lx, ly, kPadUp, kPadDown, kPadLeft, kPadRight);
+         return pad;
+     }
+ 
+@@ -119,6 +118,20 @@ int RunWindowed(Port &port) {
+         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+         return 1;
+     }
++    // Load community SDL_GameControllerDB mappings (gamecontrollerdb.txt) beside the executable and settings folder.
++    {
++        std::vector<std::filesystem::path> mappingFolders;
++        if (const char *basePath = SDL_GetBasePath()) {
++            mappingFolders.emplace_back(basePath);
++        }
++        if (!port.opt.settingsPath.empty()) {
++            const std::filesystem::path p = Utf8Path(port.opt.settingsPath);
++            if (p.has_parent_path()) {
++                mappingFolders.push_back(p.parent_path());
++            }
++        }
++        recomp::AddGamepadMappings(mappingFolders);
++    }
+     // Populate fullscreen_res feature choices with unique resolutions reported by the primary display
+     {
+         static std::vector<std::string> s_dynamicResLabels;
+@@ -346,19 +359,17 @@ int RunWindowed(Port &port) {
+         }
+     }
+ 
+-    SDL_Gamepad *slots[2] = {nullptr, nullptr};
+-    SDL_JoystickID slotIds[2] = {0, 0};
+-    std::vector<SDL_Gamepad *> extraPads;
++    GamepadSlotManager padSlots;
++    bool rebindWaiting = false;
++    Menu::RebindTarget rebindTarget{};
+     auto forEachGamepad = [&](auto &&fn) {
+-        for (SDL_Gamepad *gp : slots) {
+-            if (gp) {
+-                fn(gp);
+-            }
+-        }
+-        for (SDL_Gamepad *gp : extraPads) {
+-            fn(gp);
+-        }
++        padSlots.ForEach(fn);
++    };
++    auto syncControlsMenu = [&]() {
++        g_bindings = LoadBindingsForDevice(port.opt.settingsPath, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++        port.menu.SetControlsState(&g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
+     };
++    syncControlsMenu();
+     SDL_Texture *texture = nullptr;
+     SDL_Texture *sharpTexture = nullptr;
+     uint32_t texW = 0, texH = 0;
+@@ -689,6 +700,25 @@ int RunWindowed(Port &port) {
+             case SDL_EVENT_QUIT: running = false; break;
+             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: touchGiven = false; break; // (the controls laid out again)
+             case SDL_EVENT_KEY_DOWN:
++                if (rebindWaiting && port.menu.IsOpen()) {
++                    if (!ev.key.repeat) {
++                        if (ev.key.scancode == SDL_SCANCODE_ESCAPE) {
++                            rebindWaiting = false;
++                            port.menu.Note("Rebind cancelled.");
++                            menuDirty = true;
++                        } else if (!rebindTarget.gamepad) {
++                            g_bindings.key[rebindTarget.player][rebindTarget.action] = ev.key.scancode;
++                            SaveBindingsForDevice(port.opt.settingsPath, g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                            rebindWaiting = false;
++                            port.menu.SetControlsState(&g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                            port.menu.Refresh();
++                            port.menu.Note(std::string("Bound ") + BindingTable().actions[rebindTarget.action].title + " to " +
++                                           recomp::KeyText(ev.key.scancode));
++                            menuDirty = true;
++                        }
++                    }
++                    break;
++                }
+                 // (a phone's Back opens and closes the menu as Esc does)
+                 if ((ev.key.scancode == SDL_SCANCODE_ESCAPE || ev.key.scancode == SDL_SCANCODE_F1 || ev.key.scancode == SDL_SCANCODE_AC_BACK) &&
+                     !ev.key.repeat) {
+@@ -723,6 +753,18 @@ int RunWindowed(Port &port) {
+                 }
+                 break;
+             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
++                if (rebindWaiting && port.menu.IsOpen() && rebindTarget.gamepad) {
++                    const PadInput chosen{static_cast<int>(ev.gbutton.button), -1};
++                    g_bindings.pad[rebindTarget.player][rebindTarget.action] = chosen;
++                    SaveBindingsForDevice(port.opt.settingsPath, g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                    rebindWaiting = false;
++                    port.menu.SetControlsState(&g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                    port.menu.Refresh();
++                    port.menu.Note(std::string("Bound ") + BindingTable().actions[rebindTarget.action].title + " to " +
++                                   PadInputGlyph(chosen, padSlots.slotTypes[rebindTarget.player]));
++                    menuDirty = true;
++                    break;
++                }
+                 if (ButtonBound(ev.gbutton.button)) {
+                     // (a button given to the game does only that)
+                 } else if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_BACK || ev.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
+@@ -732,47 +774,38 @@ int RunWindowed(Port &port) {
+                     resetPoint(port.resetPoint.empty()); // (the first click sets it)
+                 }
+                 break;
++            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
++                if (rebindWaiting && port.menu.IsOpen() && rebindTarget.gamepad &&
++                    (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) &&
++                    ev.gaxis.value > 16000) {
++                    const PadInput chosen{-1, static_cast<int>(ev.gaxis.axis)};
++                    g_bindings.pad[rebindTarget.player][rebindTarget.action] = chosen;
++                    SaveBindingsForDevice(port.opt.settingsPath, g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                    rebindWaiting = false;
++                    port.menu.SetControlsState(&g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                    port.menu.Refresh();
++                    port.menu.Note(std::string("Bound ") + BindingTable().actions[rebindTarget.action].title + " to " +
++                                   PadInputGlyph(chosen, padSlots.slotTypes[rebindTarget.player]));
++                    menuDirty = true;
++                }
++                break;
+             case SDL_EVENT_GAMEPAD_ADDED: {
+-                const SDL_JoystickID id = ev.gdevice.which;
+-                const bool known = id == 0 || slotIds[0] == id || slotIds[1] == id ||
+-                                   std::any_of(extraPads.begin(), extraPads.end(),
+-                                               [id](SDL_Gamepad *gp) { return SDL_GetGamepadID(gp) == id; });
+-                if (!known) {
+-                    if (SDL_Gamepad *gp = SDL_OpenGamepad(id)) {
+-                        if (gp == slots[0] || gp == slots[1] ||
+-                            std::find(extraPads.begin(), extraPads.end(), gp) != extraPads.end()) {
+-                            SDL_CloseGamepad(gp);
+-                        } else if (!slots[0]) {
+-                            slots[0] = gp;
+-                            slotIds[0] = id;
+-                        } else if (!slots[1]) {
+-                            slots[1] = gp;
+-                            slotIds[1] = id;
+-                        } else {
+-                            extraPads.push_back(gp);
+-                        }
++                const int assigned = padSlots.OnAdded(ev.gdevice.which);
++                if (assigned >= 0) {
++                    syncControlsMenu();
++                    if (port.menu.IsOpen()) {
++                        port.menu.Refresh();
++                        menuDirty = true;
+                     }
+                 }
+                 break;
+             }
+             case SDL_EVENT_GAMEPAD_REMOVED: {
+-                const SDL_JoystickID id = ev.gdevice.which;
+-                if (slots[0] && slotIds[0] == id) {
+-                    SDL_CloseGamepad(slots[0]);
+-                    slots[0] = nullptr;
+-                    slotIds[0] = 0;
+-                } else if (slots[1] && slotIds[1] == id) {
+-                    SDL_CloseGamepad(slots[1]);
+-                    slots[1] = nullptr;
+-                    slotIds[1] = 0;
+-                } else {
+-                    for (auto it = extraPads.begin(); it != extraPads.end(); ++it) {
+-                        if (SDL_GetGamepadID(*it) == id) {
+-                            SDL_CloseGamepad(*it);
+-                            extraPads.erase(it);
+-                            break;
+-                        }
+-                    }
++                const int removed = padSlots.OnRemoved(ev.gdevice.which);
++                if (removed >= 0 && satrecomp::FeatureOn("pause_on_disconnect") && !port.menu.IsOpen()) {
++                    toggleMenu();
++                    port.menu.Note(removed == 0 ? "Controller disconnected (P1)" : "Controller disconnected (P2)");
++                    menuDirty = true;
+                 }
+                 break;
+             }
+@@ -790,8 +823,8 @@ int RunWindowed(Port &port) {
+                 pads[1] |= ReadKeyboard(keys, 1);
+             }
+             for (int i = 0; i < 2; i++) {
+-                if (slots[i]) {
+-                    pads[i] |= ReadGamepad(slots[i], i);
++                if (padSlots.slots[i]) {
++                    pads[i] |= ReadGamepad(padSlots.slots[i], i);
+                 }
+             }
+             // (and the touch screen's, player 1's; its Menu button opens and closes the menu)
+@@ -845,14 +878,29 @@ int RunWindowed(Port &port) {
+                 menuPressed = 0;
+             }
+             if (port.menu.IsOpen()) {
+-                if (menuPressed) {
+-                    port.MenuAct(port.menu.Press(menuPressed));
++                if (!rebindWaiting && menuPressed) {
++                    const Menu::Action act = port.menu.Press(menuPressed);
++                    if (act == Menu::Action::Rebind) {
++                        rebindTarget = port.menu.LastRebindTarget();
++                        rebindWaiting = true;
++                        port.menu.Note(std::string("Press a ") + (rebindTarget.gamepad ? "button/trigger" : "key") + " for " +
++                                       BindingTable().actions[rebindTarget.action].title + " (Esc cancels)...");
++                    } else if (act == Menu::Action::ResetControls) {
++                        g_bindings = DefaultBindings();
++                        SaveBindingsForDevice(port.opt.settingsPath, g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                        port.menu.SetControlsState(&g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
++                        port.menu.Refresh();
++                        port.menu.Note("Controls reset to defaults.");
++                    } else {
++                        port.MenuAct(act);
++                    }
+                     menuDirty = true;
+-                } else if (pressed) {
++                } else if (!rebindWaiting && pressed) {
+                     port.menu.Note(""); // (a press of something else still takes the note away)
+                     menuDirty = true;
+                 }
+                 if (!port.menu.IsOpen()) {
++                    rebindWaiting = false;
+                     heldAtClose = pads[0];
+                 }
+                 pads[0] = pads[1] = 0;
+@@ -1072,9 +1120,7 @@ int RunWindowed(Port &port) {
+     if (audio.stream) {
+         SDL_DestroyAudioStream(audio.stream);
+     }
+-    forEachGamepad([](SDL_Gamepad *gp) {
+-        SDL_CloseGamepad(gp);
+-    });
++    padSlots.CloseAll();
+     if (texture) {
+         SDL_DestroyTexture(texture);
+     }
+diff --git a/port/input_config.h b/port/input_config.h
+new file mode 100644
+index 0000000..b5ffaa2
+--- /dev/null
++++ b/port/input_config.h
+@@ -0,0 +1,366 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Milestone 7: SDL3 gamepad device recognition, matching menu button glyphs,
++// radial deadzone + 8-way stick gate, stable P1/P2 hotplug slots, and per-device-type binding persistence.
++#pragma once
++
++#include "bindings.h"
++
++#include <SDL3/SDL.h>
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace port {
++
++enum class PadDeviceType : int {
++    Generic = 0,
++    Xbox = 1,
++    DualShock4 = 2,
++    DualSense = 3,
++};
++
++inline const char *PadDeviceTag(PadDeviceType type) {
++    switch (type) {
++    case PadDeviceType::Xbox: return "xbox";
++    case PadDeviceType::DualShock4: return "ds4";
++    case PadDeviceType::DualSense: return "dualsense";
++    default: return "generic";
++    }
++}
++
++inline const char *PadDeviceDisplayName(PadDeviceType type) {
++    switch (type) {
++    case PadDeviceType::Xbox: return "Xbox";
++    case PadDeviceType::DualShock4: return "DualShock 4";
++    case PadDeviceType::DualSense: return "DualSense";
++    default: return "Gamepad";
++    }
++}
++
++inline PadDeviceType DetectPadDeviceTypeFromInfo(SDL_GamepadType sdlType, const char *name) {
++    switch (sdlType) {
++    case SDL_GAMEPAD_TYPE_PS5: return PadDeviceType::DualSense;
++    case SDL_GAMEPAD_TYPE_PS4:
++    case SDL_GAMEPAD_TYPE_PS3: return PadDeviceType::DualShock4;
++    case SDL_GAMEPAD_TYPE_XBOX360:
++    case SDL_GAMEPAD_TYPE_XBOXONE: return PadDeviceType::Xbox;
++    default: break;
++    }
++    if (name && *name) {
++        std::string lower(name);
++        for (char &c : lower) {
++            if (c >= 'A' && c <= 'Z') {
++                c = static_cast<char>(c - 'A' + 'a');
++            }
++        }
++        if (lower.find("dualsense") != std::string::npos || lower.find("ps5") != std::string::npos) {
++            return PadDeviceType::DualSense;
++        }
++        if (lower.find("dualshock") != std::string::npos || lower.find("ps4") != std::string::npos ||
++            lower.find("wireless controller") != std::string::npos) {
++            return PadDeviceType::DualShock4;
++        }
++        if (lower.find("xbox") != std::string::npos || lower.find("xinput") != std::string::npos) {
++            return PadDeviceType::Xbox;
++        }
++    }
++    return PadDeviceType::Generic;
++}
++
++inline PadDeviceType DetectPadDeviceType(SDL_Gamepad *gp) {
++    if (!gp) {
++        return PadDeviceType::Generic;
++    }
++    return DetectPadDeviceTypeFromInfo(SDL_GetGamepadType(gp), SDL_GetGamepadName(gp));
++}
++
++inline std::string PadInputGlyph(PadInput input, PadDeviceType type) {
++    const bool ps = (type == PadDeviceType::DualShock4 || type == PadDeviceType::DualSense);
++    if (input.button >= 0) {
++        switch (static_cast<SDL_GamepadButton>(input.button)) {
++        case SDL_GAMEPAD_BUTTON_SOUTH: return ps ? "Cross" : "A";
++        case SDL_GAMEPAD_BUTTON_EAST: return ps ? "Circle" : "B";
++        case SDL_GAMEPAD_BUTTON_WEST: return ps ? "Square" : "X";
++        case SDL_GAMEPAD_BUTTON_NORTH: return ps ? "Triangle" : "Y";
++        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return ps ? "L1" : "LB";
++        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return ps ? "R1" : "RB";
++        case SDL_GAMEPAD_BUTTON_START: return ps ? "Options" : (type == PadDeviceType::Xbox ? "Menu" : "Start");
++        case SDL_GAMEPAD_BUTTON_BACK:
++            return type == PadDeviceType::DualSense ? "Create"
++                   : type == PadDeviceType::DualShock4 ? "Share"
++                   : type == PadDeviceType::Xbox ? "View"
++                                                 : "Select";
++        case SDL_GAMEPAD_BUTTON_LEFT_STICK: return ps ? "L3" : "LS";
++        case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return ps ? "R3" : "RS";
++        case SDL_GAMEPAD_BUTTON_DPAD_UP: return "D-Up";
++        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "D-Down";
++        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "D-Left";
++        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "D-Right";
++        default: {
++            const std::string raw = recomp::PadText(input);
++            return raw == "none" ? "Unbound" : raw;
++        }
++        }
++    }
++    if (input.axis >= 0) {
++        if (input.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) {
++            return ps ? "L2" : "LT";
++        }
++        if (input.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
++            return ps ? "R2" : "RT";
++        }
++    }
++    return "Unbound";
++}
++
++inline std::pair<std::string, std::string> MenuHintStrings(PadDeviceType type) {
++    switch (type) {
++    case PadDeviceType::DualSense: return {"Enter or Cross", "Esc or Circle"};
++    case PadDeviceType::DualShock4: return {"Enter or Cross", "Esc or Circle"};
++    case PadDeviceType::Xbox: return {"Enter or A", "Esc or B"};
++    default: return {"Enter or A", "Esc or B"};
++    }
++}
++
++// Radial deadzone + 8-way angular gate for left analog stick -> Saturn D-pad bits.
++// Deadzone defaults to ~30.5% (10000 / 32767); directions quantize cleanly into eight 45-degree sectors.
++inline uint16_t StickTo8Way(int16_t lx, int16_t ly, uint16_t bitUp, uint16_t bitDown,
++                            uint16_t bitLeft, uint16_t bitRight, int16_t deadzone = 10000) {
++    const double fx = static_cast<double>(lx);
++    const double fy = static_cast<double>(ly);
++    const double mag = std::sqrt(fx * fx + fy * fy);
++    if (mag < static_cast<double>(deadzone)) {
++        return 0;
++    }
++    constexpr double kPi = 3.14159265358979323846;
++    const double angle = std::atan2(fy, fx); // [-pi, pi], 0=+X(Right), +pi/2=+Y(Down)
++    int sector = static_cast<int>(std::floor((angle + kPi / 8.0) / (kPi / 4.0)));
++    sector = ((sector % 8) + 8) % 8;
++    // 0: E, 1: SE, 2: S, 3: SW, 4: W, 5: NW, 6: N, 7: NE
++    uint16_t out = 0;
++    if (sector == 0 || sector == 1 || sector == 7) out |= bitRight;
++    if (sector == 1 || sector == 2 || sector == 3) out |= bitDown;
++    if (sector == 3 || sector == 4 || sector == 5) out |= bitLeft;
++    if (sector == 5 || sector == 6 || sector == 7) out |= bitUp;
++    return out;
++}
++
++inline std::string DeviceBindingSection(int player, PadDeviceType type) {
++    if (type == PadDeviceType::Generic) {
++        return recomp::BindingSection(true, player);
++    }
++    return recomp::BindingSection(true, player) + "." + PadDeviceTag(type);
++}
++
++inline std::filesystem::path Utf8Path(const std::string &path) {
++#ifdef __cpp_char8_t
++    return std::filesystem::path(std::u8string(path.begin(), path.end()));
++#else
++    return std::filesystem::u8path(path);
++#endif
++}
++
++// Loads keyboard + generic gamepad bindings, then overlays per-device-type sections
++// ([gamepad1.ds4], [gamepad1.dualsense], [gamepad1.xbox], etc.) when present.
++inline Bindings LoadBindingsForDevice(const std::string &settingsPath, PadDeviceType p1Type, PadDeviceType p2Type) {
++    Bindings b = LoadBindings(settingsPath);
++    if (settingsPath.empty()) {
++        return b;
++    }
++    const recomp::BindTable &table = BindingTable();
++    const std::string devSec[2] = {DeviceBindingSection(0, p1Type), DeviceBindingSection(1, p2Type)};
++    std::ifstream file(Utf8Path(settingsPath));
++    if (!file) {
++        return b;
++    }
++    auto trim = [](std::string text) {
++        const size_t first = text.find_first_not_of(" \t\r"), last = text.find_last_not_of(" \t\r");
++        return first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
++    };
++    std::string line, section;
++    while (std::getline(file, line)) {
++        line = trim(line);
++        if (!line.empty() && line[0] == '[') {
++            const size_t close = line.find(']');
++            section = close == std::string::npos ? std::string() : line.substr(1, close - 1);
++            continue;
++        }
++        const size_t eq = line.find('=');
++        if (eq == std::string::npos) {
++            continue;
++        }
++        const std::string key = trim(line.substr(0, eq));
++        const std::string val = trim(line.substr(eq + 1));
++        for (int player = 0; player < 2; player++) {
++            if (section == devSec[player] && devSec[player] != recomp::BindingSection(true, player)) {
++                for (int action = 0; action < table.count; action++) {
++                    if (key == table.actions[action].name) {
++                        b.pad[player][action] = recomp::PadFromText(val);
++                    }
++                }
++            }
++        }
++    }
++    return b;
++}
++
++// Saves keyboard + active per-device-type gamepad bindings into settings.ini while preserving
++// all unrelated sections ([features], other device types, etc.).
++inline bool SaveBindingsForDevice(const std::string &settingsPath, const Bindings &b,
++                                  PadDeviceType p1Type, PadDeviceType p2Type) {
++    if (settingsPath.empty()) {
++        return false;
++    }
++    const recomp::BindTable &table = BindingTable();
++    const std::string secKey[2] = {recomp::BindingSection(false, 0), recomp::BindingSection(false, 1)};
++    const std::string secPad[2] = {DeviceBindingSection(0, p1Type), DeviceBindingSection(1, p2Type)};
++
++    auto isManagedSection = [&](const std::string &sec) {
++        return sec == secKey[0] || sec == secKey[1] || sec == secPad[0] || sec == secPad[1];
++    };
++
++    std::vector<std::string> keptLines;
++    {
++        std::ifstream in(Utf8Path(settingsPath));
++        std::string line, currentSection;
++        bool skip = false;
++        while (std::getline(in, line)) {
++            std::string trimmed = line;
++            while (!trimmed.empty() && (trimmed.back() == '\r' || trimmed.back() == ' ' || trimmed.back() == '\t')) {
++                trimmed.pop_back();
++            }
++            const size_t first = trimmed.find_first_not_of(" \t");
++            const std::string clean = first == std::string::npos ? std::string() : trimmed.substr(first);
++            if (!clean.empty() && clean[0] == '[') {
++                const size_t close = clean.find(']');
++                currentSection = close == std::string::npos ? std::string() : clean.substr(1, close - 1);
++                skip = isManagedSection(currentSection);
++            }
++            if (!skip) {
++                keptLines.push_back(line);
++            }
++        }
++    }
++
++    std::error_code ec;
++    const std::filesystem::path outPath = Utf8Path(settingsPath);
++    if (outPath.has_parent_path()) {
++        std::filesystem::create_directories(outPath.parent_path(), ec);
++    }
++    std::ofstream out(outPath, std::ios::trunc);
++    if (!out) {
++        return false;
++    }
++    for (const std::string &l : keptLines) {
++        out << l << "\n";
++    }
++    for (int player = 0; player < 2; player++) {
++        out << "[" << secKey[player] << "]\n";
++        for (int action = 0; action < table.count; action++) {
++            out << table.actions[action].name << " = " << recomp::KeyText(b.key[player][action]) << "\n";
++        }
++        out << "[" << secPad[player] << "]\n";
++        for (int action = 0; action < table.count; action++) {
++            out << table.actions[action].name << " = " << recomp::PadText(b.pad[player][action]) << "\n";
++        }
++    }
++    return out.good();
++}
++
++// Stable P1/P2 hotplug slot state machine (shared between frontend_sdl.cpp and runtime_input tests).
++struct GamepadSlotManager {
++    SDL_Gamepad *slots[2] = {nullptr, nullptr};
++    SDL_JoystickID slotIds[2] = {0, 0};
++    PadDeviceType slotTypes[2] = {PadDeviceType::Generic, PadDeviceType::Generic};
++    std::vector<SDL_Gamepad *> extraPads;
++
++    // Returns assigned slot index (0 or 1), or -1 if ignored / placed in extraPads.
++    int OnAdded(SDL_JoystickID id) {
++        if (id == 0 || slotIds[0] == id || slotIds[1] == id ||
++            std::any_of(extraPads.begin(), extraPads.end(), [id](SDL_Gamepad *gp) { return SDL_GetGamepadID(gp) == id; })) {
++            return -1;
++        }
++        SDL_Gamepad *gp = SDL_OpenGamepad(id);
++        if (!gp) {
++            return -1;
++        }
++        if (gp == slots[0] || gp == slots[1] ||
++            std::find(extraPads.begin(), extraPads.end(), gp) != extraPads.end()) {
++            SDL_CloseGamepad(gp);
++            return -1;
++        }
++        if (!slots[0]) {
++            slots[0] = gp;
++            slotIds[0] = id;
++            slotTypes[0] = DetectPadDeviceType(gp);
++            return 0;
++        }
++        if (!slots[1]) {
++            slots[1] = gp;
++            slotIds[1] = id;
++            slotTypes[1] = DetectPadDeviceType(gp);
++            return 1;
++        }
++        extraPads.push_back(gp);
++        return -1;
++    }
++
++    // Returns removed active slot index (0 or 1), or -1 if removed from extraPads / unknown.
++    int OnRemoved(SDL_JoystickID id) {
++        for (int i = 0; i < 2; i++) {
++            if (slots[i] && slotIds[i] == id) {
++                SDL_CloseGamepad(slots[i]);
++                slots[i] = nullptr;
++                slotIds[i] = 0;
++                return i;
++            }
++        }
++        for (auto it = extraPads.begin(); it != extraPads.end(); ++it) {
++            if (SDL_GetGamepadID(*it) == id) {
++                SDL_CloseGamepad(*it);
++                extraPads.erase(it);
++                return -1;
++            }
++        }
++        return -1;
++    }
++
++    PadDeviceType PrimaryDeviceType() const {
++        if (slots[0]) return slotTypes[0];
++        if (slots[1]) return slotTypes[1];
++        return slotTypes[0];
++    }
++
++    template <typename Fn>
++    void ForEach(Fn &&fn) const {
++        for (SDL_Gamepad *gp : slots) {
++            if (gp) fn(gp);
++        }
++        for (SDL_Gamepad *gp : extraPads) {
++            fn(gp);
++        }
++    }
++
++    void CloseAll() {
++        for (int i = 0; i < 2; i++) {
++            if (slots[i]) {
++                SDL_CloseGamepad(slots[i]);
++                slots[i] = nullptr;
++                slotIds[i] = 0;
++            }
++        }
++        for (SDL_Gamepad *gp : extraPads) {
++            SDL_CloseGamepad(gp);
++        }
++        extraPads.clear();
++    }
++};
++
++} // namespace port
+diff --git a/port/main.cpp b/port/main.cpp
+index 1db55a6..21dadf4 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -193,6 +193,10 @@ static void RegisterPortFeatures() {
+                              "Off: present frames by timestamp without fixed-refresh blocking (supports variable-refresh "
+                              "/ VRR displays). On: synchronize presentation to the display vertical blank.",
+                              0, {"Off", "On"}});
++    game.features.push_back({"pause_on_disconnect", "Controls", "Pause on disconnect",
++                             "When On, automatically opens the pause menu if an active Player 1 or Player 2 controller "
++                             "disconnects mid-game. Off (default): gameplay continues without pausing.",
++                             0, {"Off", "On"}});
+ }
+ 
+ // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
+diff --git a/port/menu.cpp b/port/menu.cpp
+index 6543e87..32a70d4 100644
+--- a/port/menu.cpp
++++ b/port/menu.cpp
+@@ -21,13 +21,27 @@ namespace {
+     const char *const kSpeedNames[] = {"100%", "50%", "25%"};
+ } // namespace
+ 
++void Menu::SetControlsState(const Bindings *bindings, PadDeviceType p1Type, PadDeviceType p2Type) {
++    m_bindings = bindings;
++    m_padType[0] = p1Type;
++    m_padType[1] = p2Type;
++}
++
++void Menu::Refresh() {
++    Configure(m_withStates);
++}
++
+ void Menu::Open(bool withStates) {
++    m_withStates = withStates;
+     Configure(withStates);
+     m_menu.Open();
+ }
+ 
+ void Menu::Configure(bool withStates) {
+     m_configured = true;
++    m_exportCmdCount = 0;
++    m_resetControlsCmdId = -1;
++    m_rebindCommands.clear();
+     recomp::MenuConfig config;
+     // Groups with a line between them: the game's pages that head the menu (its Alternative modes), the save
+     // states, what the game offers, and leaving
+@@ -66,6 +80,39 @@ void Menu::Configure(bool withStates) {
+                                        "Files already there are written over."});
+         config.commands.push_back({"Pictures", "Show pictures folder",
+                                    "Opens " + folder + " (where Export pictures writes) in your file manager."});
++        m_exportCmdCount = 2;
++    }
++    // Controls rebinding pages (Milestone 7): P1/P2 Gamepad (with DS4/DualSense/Xbox glyphs) and Keyboard,
++    // saved per device type in settings.ini.
++    if (m_bindings) {
++        config.pages.push_back({"Controls", "", "Controller options, device glyphs, and full pad/keyboard rebinding.", false});
++        const char *const kSubPages[4] = {"P1 Gamepad", "P1 Keyboard", "P2 Gamepad", "P2 Keyboard"};
++        for (int s = 0; s < 4; s++) {
++            const int player = s / 2;
++            const bool isPad = (s % 2) == 0;
++            const std::string desc = isPad
++                                         ? (std::string("Rebind Player ") + std::to_string(player + 1) + " gamepad (" +
++                                            PadDeviceDisplayName(m_padType[player]) + ", saved per device type).")
++                                         : (std::string("Rebind Player ") + std::to_string(player + 1) +
++                                            " keyboard keys (P2 keyboard stays active for 2P bird mode & secret codes).");
++            config.pages.push_back({kSubPages[s], "Controls", desc, false});
++            const recomp::BindTable &table = BindingTable();
++            for (int a = 0; a < table.count; a++) {
++                const std::string cur = isPad ? PadInputGlyph(m_bindings->pad[player][a], m_padType[player])
++                                              : recomp::KeyText(m_bindings->key[player][a]);
++                const std::string title = std::string(table.actions[a].title) + ": " + cur;
++                const std::string rowDesc = isPad
++                                                ? ("Press Confirm then press any " + std::string(PadDeviceDisplayName(m_padType[player])) +
++                                                   " button or trigger to bind " + table.actions[a].title + " (Esc cancels).")
++                                                : ("Press Confirm then press any keyboard key to bind " +
++                                                   std::string(table.actions[a].title) + " (Esc cancels).");
++                m_rebindCommands.push_back({player, isPad, a});
++                config.commands.push_back({kSubPages[s], title, rowDesc});
++            }
++        }
++        m_resetControlsCmdId = static_cast<int>(config.commands.size());
++        config.commands.push_back({"Controls", "Reset controls to defaults",
++                                   "Restore Astal's action-based default gamepad and keyboard mappings for both players."});
+     }
+     config.groups.push_back({});
+     if (withStates) {
+@@ -84,8 +131,9 @@ void Menu::Configure(bool withStates) {
+     config.speedDescription = "Left/Right: how fast the game runs (- and = keys). F4 stops it and F8 goes on a frame at a time.";
+     config.muted = [this] { return muted; };
+     config.setMuted = [this](bool to) { muted = to; };
+-    config.confirmName = "Enter or A";
+-    config.closeName = "Esc";
++    const auto hints = MenuHintStrings(m_padType[0] != PadDeviceType::Generic ? m_padType[0] : m_padType[1]);
++    config.confirmName = hints.first;
++    config.closeName = hints.second;
+     m_menu.Configure(std::move(config));
+ }
+ 
+@@ -124,7 +172,19 @@ Menu::Action Menu::Press(unsigned buttons) {
+     case recomp::Menu::Chosen::Save: return Action::Save;
+     case recomp::Menu::Chosen::Load: return Action::Load;
+     case recomp::Menu::Chosen::Quit: return Action::Quit;
+-    case recomp::Menu::Chosen::Command: return chosen.id == 0 ? Action::ExportPictures : Action::ShowPictures;
++    case recomp::Menu::Chosen::Command:
++        if (chosen.id < m_exportCmdCount) {
++            return chosen.id == 0 ? Action::ExportPictures : Action::ShowPictures;
++        }
++        if (chosen.id == m_resetControlsCmdId) {
++            return Action::ResetControls;
++        }
++        if (chosen.id >= m_exportCmdCount &&
++            static_cast<size_t>(chosen.id - m_exportCmdCount) < m_rebindCommands.size()) {
++            m_rebindTarget = m_rebindCommands[static_cast<size_t>(chosen.id - m_exportCmdCount)];
++            return Action::Rebind;
++        }
++        return Action::None;
+     case recomp::Menu::Chosen::Action:
+         switch (chosen.id) {
+         case kSetResetPoint: return Action::SetResetPoint;
+diff --git a/port/menu.h b/port/menu.h
+index 2666f86..29e3e87 100644
+--- a/port/menu.h
++++ b/port/menu.h
+@@ -10,6 +10,7 @@
+ // page, the pad's buttons, the speeds, and the games' features handed over.
+ #pragma once
+ 
++#include "input_config.h"
+ #include "../recomp-common/menu.h"
+ 
+ #include <cstdint>
+@@ -19,7 +20,20 @@ namespace port {
+ 
+ class Menu {
+ public:
+-    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ExportPictures, ShowPictures, Quit };
++    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ExportPictures, ShowPictures, Rebind, ResetControls, Quit };
++
++    struct RebindTarget {
++        int player = 0;
++        bool gamepad = false;
++        int action = 0;
++    };
++
++    // Updates live bindings and connected DualShock 4 / DualSense / Xbox device types for menu glyphs.
++    void SetControlsState(const Bindings *bindings, PadDeviceType p1Type, PadDeviceType p2Type);
++    void Refresh();
++    const RebindTarget &LastRebindTarget() const {
++        return m_rebindTarget;
++    }
+ 
+     // withStates: show the save state rows and the reset point's
+     void Open(bool withStates);
+@@ -64,6 +78,13 @@ private:
+ 
+     recomp::Menu m_menu;
+     bool m_configured = false;
++    bool m_withStates = true;
++    const Bindings *m_bindings = nullptr;
++    PadDeviceType m_padType[2] = {PadDeviceType::Generic, PadDeviceType::Generic};
++    int m_exportCmdCount = 0;
++    int m_resetControlsCmdId = -1;
++    std::vector<RebindTarget> m_rebindCommands;
++    RebindTarget m_rebindTarget{};
+ };
+ 
+ } // namespace port

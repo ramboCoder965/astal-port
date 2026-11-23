@@ -12,6 +12,8 @@ def build_and_run(root, build, link, core, flags, output_index, source_name, exe
     destination = build / (f'{exe_stem}.exe' if wine else exe_stem)
     command = [link[0], *flags, '-std=c++20', '-DSATRECOMP_OWN_MACHINE',
                '-I' + str(root / 'third_party/eval/satrecomp/runtime'),
+               '-I' + str(root / 'third_party/eval/satrecomp/port'),
+               '-I' + str(root / 'work/deps/SDL/include'),
                str(root / 'tests' / source_name), str(root / 'third_party/eval/satrecomp/runtime/no_blocks.cpp'),
                str(root / 'third_party/eval/satrecomp/runtime/no_game.cpp'),
                *core, '-o', str(destination), *link[output_index + 2:]]
@@ -32,7 +34,7 @@ def build_and_run(root, build, link, core, flags, output_index, source_name, exe
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build', type=Path, default=Path('build/astal-dev'))
-    parser.add_argument('--test', choices=('all', 'cd', 'video'), default='all')
+    parser.add_argument('--test', choices=('all', 'cd', 'video', 'input'), default='all')
     parser.add_argument('--allow-no-gpu', action='store_true')
     parser.add_argument('--wine', type=Path)
     parser.add_argument('--wine-prefix', type=Path)
@@ -63,6 +65,9 @@ def main():
         extra = ('--allow-no-gpu',) if args.allow_no_gpu else ()
         build_and_run(root, build, link, core, flags, output, 'runtime_video.cpp', 'runtime_video',
                       wine=args.wine, wine_prefix=args.wine_prefix, video_driver='offscreen', extra_args=extra)
+    if args.test in ('all', 'input'):
+        build_and_run(root, build, link, core, flags, output, 'runtime_input.cpp', 'runtime_input',
+                      wine=args.wine, wine_prefix=args.wine_prefix, video_driver='dummy')
 
 
 if __name__ == '__main__':
