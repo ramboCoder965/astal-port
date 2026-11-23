@@ -272,7 +272,7 @@ index e42d978..b0709bd 100644
                   bg.priorityMode != PriorityMode::PerDot && params.screenOverProcess != ScreenOverProcess::RepeatChar;
      for (uint32 bank = 0; bank < 4; bank++) {
 diff --git a/video/regs.cpp b/video/regs.cpp
-index b4ae00e..da3b954 100644
+index b4ae00e..c0ed844 100644
 --- a/video/regs.cpp
 +++ b/video/regs.cpp
 @@ -17,8 +17,9 @@ namespace {
@@ -302,9 +302,9 @@ index b4ae00e..da3b954 100644
 +    colorCalcAdditive = Bit(raw[CCCTL], 8);
 +    colorCalcRatioFromSecond = Bit(raw[CCCTL], 9);
 +    colorCalcExtended = Bit(raw[CCCTL], 10);
-+    colorCalcGradation = Bit(raw[CCCTL], 15);
-+    static constexpr uint8 kBokenLayer[8] = {0, 1, 2, 2, 3, 4, 5, 0xFF};
-+    colorCalcGradationLayer = kBokenLayer[Bits(raw[CCCTL], 12, 14)];
++    colorCalcGradation = Bit(raw[CCCTL], 15) && vramControl.colorRAMMode == 0 && (TVMD.HRESOn & 2) == 0;
++    static constexpr uint8 kBokenLayer[8] = {0, 1, 2, 0xFF, 3, 4, 5, 0xFF};
++    colorCalcGradationLayer = colorCalcGradation ? kBokenLayer[Bits(raw[CCCTL], 12, 14)] : 0xFF;
      spriteParams.colorDataOffset = Bits(raw[CRAOFB], 4, 6) << 8;
      for (uint32 n = 0; n < 4; n++) {
          bgParams[n + 1].cramOffset = Bits(raw[CRAOFA], n * 4, n * 4 + 2) << 8;
