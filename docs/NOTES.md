@@ -1171,6 +1171,47 @@ Graphics fix category: `Renderer parity` / `Hardware accuracy` (default output i
   - MinGW-w64 Windows cross-build (`build/astal-windows/astal.exe`) compiled cleanly with zero warnings; headless/muted Wine smoke test (`boot.txt` 900f) confirmed all Display options in `--list-features` and exact Wine-vs-Linux hash parity.
   - Human visual/playtest check logged in `docs/HUMAN_CHECKS.md`.
 
+## Milestone 6 — Widescreen (16:9 / 16:10, HUD Anchoring & Per-Stage Pillarbox)
+
+Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at the same pixel scale, defaulting to `4:3` so original 4:3 pixels and determinism are untouched).
+
+### 1. Stage Art, VDP2 Map Width & 21:9 Feasibility Audit
+
+- Audited `A0SYS.BIN`'s resident NBG0 tile-column streamer (`kScrollUpdate = 0x060b3208`, init `0x060b2f76`):
+  - Standard zoom allocates a `32`-tile (`512` px) scrolling buffer with a `3`-tile (`48` px) pre-stream margin on each side (`768` px / `48` tiles in zoomed-out `R11` sections).
+  - `16:9` (`398x224`, `extra = 39` px/side) and `16:10` (`358x224`, `extra = 19` px/side) both fit strictly inside the `48` px pre-stream margin without showing wrapped tiles during scrolling.
+  - `21:9` (`~522x224`, `extra = 101` px/side) exceeds the `512` px VDP2 scroll plane width and wraps on 512 px planes, so `21:9` is intentionally excluded per `PLAN.md` item 6.
+- Visually and numerically audited all 16 gameplay/boss stages (`work/astal/m6-sweep-raw/`) plus non-gameplay modes:
+  - **10 scrolling action stages (widescreen enabled)**: `R11` (*Crystal Forest*), `R12` (*Into the Darkness*), `R13` (*The Sacred Tree*), `R21` (*Volcanic Valley I*), `R22` (*Volcanic Valley II*), `R23` (*Sea of Clouds*), `R31` (*The River of Dreams*), `R41` (*Glacial Rift*), `R42` (*The Crystal Palace*), `R51` (*The Plains of Destiny*).
+  - **6 single-screen boss arenas (stay 4:3 pillarboxed)**: `R14` (*Belz* — unmapped magenta VRAM outside `0..320`), `R24` (*Cavern Vortex* — 320px floor ends at sides), `R33` (*The Forest Fiend*), `R43` (*Geist* — white unmapped side borders), `R53` (*Dark Astal* — 320px sky backdrop ends at sides), `R64` (*Jerado* — 320px arena floor/cone ends at sides).
+  - **Non-gameplay scenes (stay 4:3 pillarboxed)**: modes `00/01/02/03/04/07/08/09`, `mode 05 state 0x0d` (`CPT.BIN` Cinepak), and overlays `R19/R29/R39/R49/R91/R94/R95/R96/R97`.
+
+### 2. Runtime & Game-Side Implementation (`tools/patches/satrecomp-zzz-widescreen.patch`, `games/astal/src/astal_game.cpp`)
+
+- **Runtime (`third_party/eval/satrecomp`, exported to `tools/patches/satrecomp-zzz-widescreen.patch`, `320` lines, reverse-check verified)**:
+  - Added `Game::wideBaseWidth` (`320` for Astal), `satrecomp::WideExtra()`, `Renderer::SetPillarboxExplicit()` (so NBG-only 2D stages like `R12`/`R13`/`R41`/`R42` widen without requiring `RBG0`), and `Game::widescreenAdjustQuad` (allowing presentation-side VDP1 HUD anchoring and 3-way quad splitting without mutating guest state).
+  - Upgraded the `"widescreen"` Display option to multi-choice `4:3` (default) / `16:9` (`398x224`, `extra=39`) / `16:10` (`358x224`, `extra=19`), wired to `--widescreen`, `--aspect W:H`, and `--features widescreen=...`.
+- **Game-side hooks (`games/astal/src/addresses.h`, `games/astal/src/astal_game.cpp`)**:
+  - Explicit per-mode, per-stage data table `kWidescreenStageTable[]` driving `PillarboxScene()`.
+  - **Sprite culling widening**: widens `A0SYS.BIN`'s resident right-edge culling literals (`kSpriteQueueAdd3CullX = 0x060ba122`, `kSpriteQueueAdd4CullX = 0x060ba4b8`, `kSpriteQueueAdd5CullX = 0x060ba660`) from `320` to `320 + extra` when widescreen is active, restoring `320` in 4:3.
+  - **Camera level-edge clamps**: shifts Object Slot 4 (`0x060c76f4`) `minCenterX` (`+44`, default `160.0`) inward by `+extra` and `maxCenterX` (`+48`, `levelWidth - 160.0`) inward by `-extra` (including per-tick re-application and step-deficit compensation for stages like `R11`/`R42`/`R51` that re-write `minCenterX = 160.0` each frame), eliminating wrapped/blank left and right level-edge columns.
+  - **1:1 VDP1 HUD anchoring (`AdjustAstalHudQuad`)**: identifies Astal's bottom HUD sprites (`texture >= 0x70000`, `y >= 184`), splits the `320x32` ornate golden HUD bar into Left `[0..104]`, Center `[104..216]`, and Right `[216..320]` at exact 1:1 original pixel size via hardware quad clipping, and anchors left/right HUD icons (lives, P1/P2 apples & trays, 1P/2P label, bird oval) flush to the left and right edges while keeping the center crystal gauge centered.
+  - Zero guest RAM writes occur when `WideExtra() == 0` (4:3 default), preserving bit-for-bit 4:3 determinism.
+
+### 3. Milestone 6 Verification Results
+
+- **Unit Tests (`tests/runtime_video.cpp`, `python3 tools/check_runtime.py --test all`)**:
+  - `runtime_cd`: PASS.
+  - `runtime_video`: **`10/10` tests passed (`gpu=yes`)**, including `testWidescreenAndHudSplit` verifying `398x224` NBG-only widening, 3-way HUD anchoring at left/right edges, and pure-black 4:3 pillarboxing.
+- **19-Case Widescreen Determinism & Coverage Acceptance (`work/astal/m6-accept/`)**:
+  - **`19/19` PASSED** across double-replay determinism (`r1 == r2` per-frame state hashes), exact dimensions (`398x224` in 16:9, `358x224` in 16:10), active left/right margins on all 10 scrolling action stages (`r11-16x9`, `r11-16x10`, `r12`, `r13`, `r21`, `r22`, `r23`, `r31`, `r41`, `r42`, `r51`), and `0.0%` pure-black pillarbox bars on all 6 single-screen boss arenas (`r14`, `r24`, `r33`, `r43`, `r53`, `r64`) plus `boot-apt` and `mode03-bpt`.
+- **4:3 Zero-Regression & Cross-Platform Windows/Wine**:
+  - `python3 -m unittest discover -s tools -p 'test_*.py'`: `40/40` PASS.
+  - `python3 tools/check_gpu_parity.py --suite core`: `4/4` PASS (`work/astal/gpu-parity-0fepjoje/report.json`).
+  - `python3 tools/check_ref_parity.py --suite core --jobs 4`: `7/7` stages (`29/29` checkpoints) PASS (`work/astal/ref-parity-ol6ub8e3/report.json`).
+  - MinGW-w64 Windows cross-build (`build/astal-windows/astal.exe`) compiled and linked cleanly; headless/muted Wine smoke test (`boot.txt` 900f) verified exact Wine-vs-Linux hash parity.
+  - Human per-stage visual/playtest check logged in `docs/HUMAN_CHECKS.md`.
+
 
 
 

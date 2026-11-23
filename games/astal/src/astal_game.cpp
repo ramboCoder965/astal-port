@@ -8,6 +8,7 @@
 #include "state.h"
 #include "visual_test.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -23,6 +24,14 @@ bool g_sceneCutThisTick = false;
 bool g_vhsTriggered = false;
 bool g_debugWasEnabled = false;
 bool g_registered = false;
+
+// Widescreen runtime hook tracking (zero writes when widescreen is off).
+bool g_wideCullPatched = false;
+uint32_t g_wideCamHandler = 0;
+uint32_t g_wideCamOrigMinX = 0;
+uint32_t g_wideCamOrigMaxX = 0;
+uint32_t g_wideCamAppliedExtra = 0;
+uint32_t g_wideCamReasserts = 0;
 
 // Host-side sprite identity tracking (populated by read-only observer lifts on kSpriteQueue*).
 // Never modifies guest registers, RAM, VRAM, or cycle counts.
@@ -132,6 +141,224 @@ bool DisallowInterpolation() {
     return false;
 }
 
+// Explicit per-mode, per-stage widescreen policy table (Milestone 6).
+// Cutscenes, logos, title screens, menus, clear demos, and single-screen rooms stay 4:3 (pillarboxed).
+struct WidescreenStageEntry {
+    uint16_t round;
+    uint16_t stage;
+    bool allowWidescreen;
+    const char *label;
+};
+
+constexpr WidescreenStageEntry kWidescreenStageTable[] = {
+    {1, 1, true,  "R11 Crystal Forest"},
+    {1, 2, true,  "R12 Into the Darkness"},
+    {1, 3, true,  "R13 The Sacred Tree"},
+    {1, 4, false, "R14 Boss 1 (Belz, single-screen 320px arena)"},
+    {1, 9, false, "R19 Round 1 Clear Demo"},
+    {2, 1, true,  "R21 Volcanic Valley I"},
+    {2, 2, true,  "R22 Volcanic Valley II"},
+    {2, 3, true,  "R23 Sea of Clouds"},
+    {2, 4, false, "R24 Boss 2 (Cavern Vortex, single-screen 320px arena)"},
+    {2, 9, false, "R29 Round 2 Clear Demo"},
+    {3, 1, true,  "R31 The River of Dreams"},
+    {3, 3, false, "R33 Boss 3 (The Forest Fiend, single-screen 320px arena)"},
+    {3, 9, false, "R39 Round 3 Clear Demo"},
+    {4, 1, true,  "R41 Glacial Rift"},
+    {4, 2, true,  "R42 The Crystal Palace"},
+    {4, 3, false, "R43 Boss 4 (Geist, single-screen 320px arena)"},
+    {4, 9, false, "R49 Round 4 Clear Demo"},
+    {5, 1, true,  "R51 The Plains of Destiny"},
+    {5, 3, false, "R53 Boss 5 (Dark Astal, single-screen 320px arena)"},
+    {6, 4, false, "R64 Final Boss (Jerado, single-screen 320px arena)"},
+    {9, 1, false, "R91 Stage Intro / Intermission"},
+    {9, 4, false, "R94 Normal Title Screen"},
+    {9, 5, false, "R95 Continue / Game Over"},
+    {9, 6, false, "R96 Ending / Credits"},
+    {9, 7, false, "R97 Options / Special"},
+};
+
+bool IsWidescreenGameplayScene() {
+    const uint16_t mode = satrecomp::Ram16(astal::kModeWord);
+    const uint16_t state = satrecomp::Ram16(astal::kModeStateWord);
+    // Modes 00 (boot), 01 (LOG.BIN), 02 (APT.BIN), 03 (BPT.BIN Cinepak), 04 (TIT.BIN),
+    // 07 (auto demo), 08 (title), 09 (soft reset) stay 4:3.
+    if (mode != 5 && mode != 6) {
+        return false;
+    }
+    // Mode 05 state 0x0d plays CPT.BIN Cinepak cutscene; keep 4:3.
+    if (mode == 5 && state == 0x0d) {
+        return false;
+    }
+    const uint16_t round = satrecomp::Ram16(astal::kRequestedRoundWord);
+    const uint16_t stage = satrecomp::Ram16(astal::kRequestedStageWord);
+    for (const WidescreenStageEntry &entry : kWidescreenStageTable) {
+        if (entry.round == round && entry.stage == stage) {
+            return entry.allowWidescreen;
+        }
+    }
+    return false;
+}
+
+bool PillarboxScene() {
+    return !IsWidescreenGameplayScene();
+}
+
+// Anchors Astal's VDP1 bottom HUD (y >= 188, texture in high VRAM >= 0x70000) to the left and right edges
+// at exact 1:1 original pixel size, keeping the center emblem (x in [104, 216]) centered.
+int AdjustAstalHudQuad(uint32_t /*vdp1Address*/, uint32_t texture, uint16_t width, uint16_t height,
+                       float corner[4][2], float clip[4], uint32_t wideExtra,
+                       satrecomp::Game::WideQuadPiece extraOut[2]) {
+    if (wideExtra == 0 || texture < 0x70000u) {
+        return 0;
+    }
+    const float extra = static_cast<float>(wideExtra);
+    float minX = corner[0][0], maxX = corner[0][0];
+    float minY = corner[0][1];
+    for (int i = 1; i < 4; i++) {
+        minX = std::min(minX, corner[i][0]);
+        maxX = std::max(maxX, corner[i][0]);
+        minY = std::min(minY, corner[i][1]);
+    }
+    // Only adjust bottom HUD band sprites (y >= 184).
+    if (minY < 184.0f) {
+        return 0;
+    }
+    // Undo the +extra shift applied by WidenQuad to recover original 320x224 coordinates.
+    const float origMinX = minX - extra;
+    const float origMaxX = maxX - extra;
+
+    // Full-width 320x32 ornate golden HUD frame: split into Left [0..104], Center [104..216], Right [216..320]
+    // at exact 1:1 original pixel size using hardware quad clipping.
+    if (width == 320u && height == 32u && origMinX <= 1.0f && origMaxX >= 319.0f) {
+        const float origCorner[4][2] = {
+            {corner[0][0], corner[0][1]},
+            {corner[1][0], corner[1][1]},
+            {corner[2][0], corner[2][1]},
+            {corner[3][0], corner[3][1]},
+        };
+        const float clipY0 = clip[1];
+        const float clipY1 = clip[3];
+
+        // Piece 0 (in-place): Left section [0..104] anchored flush left.
+        for (int i = 0; i < 4; i++) {
+            corner[i][0] = origCorner[i][0] - extra;
+        }
+        clip[0] = 0.0f;
+        clip[1] = clipY0;
+        clip[2] = 104.0f;
+        clip[3] = clipY1;
+
+        // Piece 1: Center section [104..216] stays centered.
+        for (int i = 0; i < 4; i++) {
+            extraOut[0].corner[i][0] = origCorner[i][0];
+            extraOut[0].corner[i][1] = origCorner[i][1];
+        }
+        extraOut[0].clip[0] = 104.0f + extra;
+        extraOut[0].clip[1] = clipY0;
+        extraOut[0].clip[2] = 216.0f + extra;
+        extraOut[0].clip[3] = clipY1;
+
+        // Piece 2: Right section [216..320] anchored flush right.
+        for (int i = 0; i < 4; i++) {
+            extraOut[1].corner[i][0] = origCorner[i][0] + extra;
+            extraOut[1].corner[i][1] = origCorner[i][1];
+        }
+        extraOut[1].clip[0] = 216.0f + 2.0f * extra;
+        extraOut[1].clip[1] = clipY0;
+        extraOut[1].clip[2] = 320.0f + 2.0f * extra;
+        extraOut[1].clip[3] = clipY1;
+        return 2;
+    }
+
+    // Individual left HUD icons (lives digit, P1 life apples, P1 apple tray).
+    if (origMinX < 100.0f) {
+        for (int i = 0; i < 4; i++) {
+            corner[i][0] -= extra;
+        }
+        return 0;
+    }
+    // Individual right HUD icons (1P/2P label, bird/item oval, P2 life apples, P2 apple tray).
+    if (origMaxX > 220.0f) {
+        for (int i = 0; i < 4; i++) {
+            corner[i][0] += extra;
+        }
+        return 0;
+    }
+    // Center HUD emblem / crystal gauge stays centered.
+    return 0;
+}
+
+void ApplyWidescreenHooks() {
+    const uint32_t extra = satrecomp::WideExtra();
+    const bool wideActive = extra > 0 && IsWidescreenGameplayScene();
+
+    // 1. Resident A0SYS.BIN right-side sprite culling bounds (320 -> 320 + extra).
+    if (wideActive) {
+        const uint16_t wideMaxX = static_cast<uint16_t>(320u + extra);
+        satrecomp::SetRam16(astal::kSpriteQueueAdd3CullX, wideMaxX);
+        satrecomp::SetRam16(astal::kSpriteQueueAdd4CullX, wideMaxX);
+        satrecomp::SetRam16(astal::kSpriteQueueAdd5CullX, wideMaxX);
+        g_wideCullPatched = true;
+    } else if (g_wideCullPatched) {
+        satrecomp::SetRam16(astal::kSpriteQueueAdd3CullX, 320u);
+        satrecomp::SetRam16(astal::kSpriteQueueAdd4CullX, 320u);
+        satrecomp::SetRam16(astal::kSpriteQueueAdd5CullX, 320u);
+        g_wideCullPatched = false;
+    }
+
+    // 2. Stage camera level-edge clamps in Object Slot 4 (0x060c76f4 + 44 / + 48).
+    // Shifting minCenterX inward by +extra and maxCenterX inward by -extra keeps the wider viewport
+    // strictly inside [0, levelWidth] at level start and level end with zero wrapped/blank columns.
+    const uint32_t camHandler = satrecomp::Ram32(astal::kCameraObjectPtr);
+    if (camHandler != g_wideCamHandler) {
+        g_wideCamHandler = camHandler;
+        g_wideCamOrigMinX = 0;
+        g_wideCamOrigMaxX = 0;
+        g_wideCamAppliedExtra = 0;
+        g_wideCamReasserts = 0;
+    }
+    if (wideActive && camHandler != 0) {
+        const uint32_t curMinX = satrecomp::Ram32(astal::kCameraMinCenterXAddr);
+        const uint32_t curMaxX = satrecomp::Ram32(astal::kCameraMaxCenterXAddr);
+        const uint32_t padFixed = extra << 16;
+        // Re-apply whenever the stage script writes/resets default 4:3 bounds (minCX == 160.0).
+        if (curMinX == 0x00A00000u && curMaxX > curMinX + 2u * padFixed && curMaxX < 0x40000000u) {
+            g_wideCamOrigMinX = curMinX;
+            g_wideCamOrigMaxX = curMaxX;
+            const uint32_t newMinX = curMinX + padFixed;
+            const uint32_t newMaxX = curMaxX - padFixed;
+            satrecomp::SetRam32(astal::kCameraMinCenterXAddr, newMinX);
+            satrecomp::SetRam32(astal::kCameraMaxCenterXAddr, newMaxX);
+            g_wideCamAppliedExtra = extra;
+            // Stages like R11/R42/R51 re-write minX=160 every tick during RunFrame and step camCenterX
+            // toward the player by up to 8 px/tick; pre-compensate by the observed deficit so the
+            // active display lands flush at x=0 with zero wrapped/blank columns.
+            const uint32_t cx = satrecomp::Ram32(astal::kCameraCenterXFixed);
+            if (cx < newMinX) {
+                const uint32_t deficit = g_wideCamReasserts > 0 ? std::min<uint32_t>(newMinX - cx, 8u << 16) : 0u;
+                satrecomp::SetRam32(astal::kCameraCenterXFixed, newMinX + deficit);
+            } else if (cx > newMaxX) {
+                const uint32_t deficit = g_wideCamReasserts > 0 ? std::min<uint32_t>(cx - newMaxX, 8u << 16) : 0u;
+                satrecomp::SetRam32(astal::kCameraCenterXFixed, newMaxX - deficit);
+            }
+            g_wideCamReasserts++;
+        } else if (g_wideCamAppliedExtra != 0 && g_wideCamAppliedExtra != extra && g_wideCamOrigMinX != 0) {
+            const uint32_t newMinX = g_wideCamOrigMinX + padFixed;
+            const uint32_t newMaxX = g_wideCamOrigMaxX - padFixed;
+            if (newMaxX > newMinX) {
+                satrecomp::SetRam32(astal::kCameraMinCenterXAddr, newMinX);
+                satrecomp::SetRam32(astal::kCameraMaxCenterXAddr, newMaxX);
+                g_wideCamAppliedExtra = extra;
+            }
+        }
+    } else if (!wideActive && g_wideCamAppliedExtra != 0 && camHandler != 0 && g_wideCamOrigMinX != 0) {
+        satrecomp::SetRam32(astal::kCameraMinCenterXAddr, g_wideCamOrigMinX);
+        satrecomp::SetRam32(astal::kCameraMaxCenterXAddr, g_wideCamOrigMaxX);
+        g_wideCamAppliedExtra = 0;
+    }
+}
+
 constexpr satrecomp::Lift kSpriteIdentityLifts[] = {
     {"ObserveSpriteQueueReset", astal::kSpriteQueueReset, 40, 0xa2d70cc0da891f34ull, ObserveSpriteQueueReset},
     {"ObserveSpriteQueueFlush", astal::kSpriteQueueFlush, 40, 0x0c449c1087f8f008ull, ObserveSpriteQueueFlush},
@@ -166,6 +393,8 @@ void OnFrame() {
     g_prevModeState = modeState;
     g_prevRound = round;
     g_prevStage = stage;
+
+    ApplyWidescreenHooks();
 
     const bool anyEnabled = satrecomp::FeatureOn("alt_title") ||
                             satrecomp::FeatureOn("vhs_logo") ||
@@ -271,6 +500,9 @@ void satrecomp::RegisterGame() {
 
     game.frame = OnFrame;
     game.state = OnState;
+    game.wideBaseWidth = 320;
+    game.pillarbox = PillarboxScene;
+    game.widescreenAdjustQuad = AdjustAstalHudQuad;
     game.commandIdentity = QueryCommandIdentity;
     game.disallowInterpolation = DisallowInterpolation;
 }

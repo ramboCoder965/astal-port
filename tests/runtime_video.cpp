@@ -828,6 +828,124 @@ void testIntegerScalingAndFitRects(DualRunner &runner) {
     verifyIntegerUpscale(img9x, 9, "GPU 9x integer scale");
 }
 
+// Milestone 6: verify widescreen 398x224 (extra=39) widening without RBG0 when explicit pillarbox
+// callback is active, 3-way HUD quad splitting/anchoring, and clean 4:3 pillarboxing on single-screen scenes.
+void testWidescreenAndHudSplit(DualRunner &runner) {
+    if (!runner.gpuReady) {
+        return;
+    }
+    VideoFixture f;
+    f.setCram(1, bgr555(0, 28, 8));   // NBG0 bitmap colour (green)
+    f.setCram(2, bgr555(31, 24, 0));  // HUD sprite colour (gold)
+    // Fill 512x256 8bpp NBG0 bitmap at VRAM2 0x00000 with colour 1.
+    std::fill(f.vram2.begin(), f.vram2.begin() + 512u * 256u, 1u);
+    // HUD 320x32 sprite texture in VDP1 VRAM at 0x70000 (4bpp idx 2).
+    std::fill(f.vram1.begin() + 0x70000, f.vram1.begin() + 0x70000 + 320u * 32u / 2u, 0x22u);
+
+    const uint16_t sysClip[16] = {0x0009, 0, 0, 0, 0, 0, 0, 0, 0, 0, 319, 223};
+    const uint16_t hudBar[16] = {0x0000, 0, 0x0080, 0x0000, 0x70000 / 8, (40u << 8) | 32u, 0, 192, 0, 0, 0, 0, 0, 0, 0, 0};
+    f.writeVdp1Cmd(0, sysClip);
+    f.writeVdp1Cmd(1, hudBar);
+    f.writeEndCmd(2);
+
+    auto runWide = [&](bool pillarbox, std::vector<uint32_t> &out) {
+        Renderer r(f.mem);
+        satrecomp::video::Frame captured;
+        r.SetMode(Renderer::Mode::Gpu, nullptr);
+        r.SetWidescreen(39);
+        r.SetPillarboxExplicit(true);
+        r.SetPillarbox(pillarbox);
+        r.SetWidescreenAdjustQuad([](uint32_t, uint32_t tex, uint16_t w, uint16_t h,
+                                     float corner[4][2], float clip[4], uint32_t extra,
+                                     Renderer::WideQuadPiece pieces[2]) -> int {
+            if (tex < 0x70000u || w != 320u || h != 32u) {
+                return 0;
+            }
+            const float ex = static_cast<float>(extra);
+            float orig[4][2];
+            for (int i = 0; i < 4; i++) {
+                orig[i][0] = corner[i][0];
+                orig[i][1] = corner[i][1];
+                corner[i][0] = orig[i][0] - ex;
+            }
+            clip[0] = 0.0f;
+            clip[2] = 104.0f;
+            for (int i = 0; i < 4; i++) {
+                pieces[0].corner[i][0] = orig[i][0];
+                pieces[0].corner[i][1] = orig[i][1];
+                pieces[1].corner[i][0] = orig[i][0] + ex;
+                pieces[1].corner[i][1] = orig[i][1];
+            }
+            pieces[0].clip[0] = 104.0f + ex;
+            pieces[0].clip[1] = clip[1];
+            pieces[0].clip[2] = 216.0f + ex;
+            pieces[0].clip[3] = clip[3];
+            pieces[1].clip[0] = 216.0f + 2.0f * ex;
+            pieces[1].clip[1] = clip[1];
+            pieces[1].clip[2] = 320.0f + 2.0f * ex;
+            pieces[1].clip[3] = clip[3];
+            return 2;
+        });
+        r.SetGpuFrameCallback([&](const satrecomp::video::Frame &frame) { captured = frame; });
+        r.Reset(true);
+        r.SetResolution(kWidth, kHeight, false);
+        r.WriteVdp1Reg(0x00, 0x0000);
+        r.WriteVdp1Reg(0x06, 0x0000);
+        r.WriteVdp1Reg(0x08, 0x0000);
+        r.WriteVdp1Reg(0x0A, ((kWidth / 8) << 9) | (kHeight - 1));
+        setupNbg0Bitmap(r, 0x0000, 0x0000);
+        r.WriteVdp2Reg(0xF0, 0x0505); // sprites priority 5
+        r.WriteVdp2Reg(0xF8, 0x0003); // NBG0 priority 3
+        r.LatchDisplayMode();
+
+        for (int tick = 0; tick < 2; tick++) {
+            r.EraseFramebuffer(0);
+            r.SwapFramebuffer();
+            r.BeginDrawing();
+            r.DrawCommand(0x00);
+            r.DrawCommand(0x20);
+            r.EndDrawing();
+            r.BeginFrame();
+            for (uint32_t y = 0; y < kHeight; y++) {
+                r.RenderLine(y);
+            }
+            r.EndFrame();
+        }
+        require(captured.width == 398u && captured.height == 224u, "Widescreen frame must be 398x224");
+        require(captured.blankSides == (pillarbox ? 39u : 0u), "blankSides mismatch in widescreen test");
+
+        satrecomp::video::Gpu gpu;
+        require(gpu.Init(runner.device), "Gpu::Init failed in widescreen test");
+        gpu.SetScale(1);
+        gpu.SetOutputSize(398, 224);
+        gpu.Draw(captured);
+        gpu.Draw(captured);
+        require(gpu.Read(out), "Gpu::Read failed in widescreen test");
+        gpu.Shutdown();
+    };
+
+    std::vector<uint32_t> wideImg, pillarImg;
+    runWide(false, wideImg);
+    runWide(true, pillarImg);
+
+    // Wide mode: NBG0 must be visible in left margin (x=10, y=50) and right margin (x=388, y=50),
+    // and HUD bar must be anchored at left edge (x=5, y=200) and right edge (x=392, y=200).
+    require((wideImg[50u * 398u + 10u] & 0xFFFFFFu) != 0u, "NBG0 missing in left widescreen margin");
+    require((wideImg[50u * 398u + 388u] & 0xFFFFFFu) != 0u, "NBG0 missing in right widescreen margin");
+    require((wideImg[200u * 398u + 5u] & 0xFFFFFFu) == (wideImg[200u * 398u + 200u] & 0xFFFFFFu),
+            "Left HUD piece not anchored to left edge");
+    require((wideImg[200u * 398u + 392u] & 0xFFFFFFu) == (wideImg[200u * 398u + 200u] & 0xFFFFFFu),
+            "Right HUD piece not anchored to right edge");
+
+    // Pillarbox mode: left [0..38] and right [359..397] columns must be pure black.
+    for (uint32_t y = 0; y < 224u; y += 16u) {
+        for (uint32_t x = 0; x < 39u; x++) {
+            require((pillarImg[y * 398u + x] & 0xFFFFFFu) == 0u, "Pillarbox left bar not black");
+            require((pillarImg[y * 398u + (397u - x)] & 0xFFFFFFu) == 0u, "Pillarbox right bar not black");
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -848,7 +966,8 @@ int main(int argc, char **argv) {
         testInterpScrollWrapAndCut(runner);
         testFramePacer10MinuteWallTime();
         testIntegerScalingAndFitRects(runner);
-        std::cout << "runtime_video: 9/9 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
+        testWidescreenAndHudSplit(runner);
+        std::cout << "runtime_video: 10/10 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
         return 0;
     } catch (const std::exception &ex) {
         std::cerr << "runtime_video: FAIL: " << ex.what() << "\n";

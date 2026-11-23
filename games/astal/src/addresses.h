@@ -155,4 +155,20 @@ inline constexpr std::uint32_t kMaxHpByte = 0x060dbd3a;               // 8-bit m
 inline constexpr std::uint32_t kR94TitleMenuUpdate = 0x060253d0;
 inline constexpr std::uint32_t kR94StageSelectLabel = 0x0603eeb0;
 
+// Camera, viewport, scroll streaming, and sprite-culling addresses (Milestone 6 widescreen).
+// Slot 4 of kObjectPoolBase holds the active stage camera object across all scrolling action stages.
+inline constexpr std::uint32_t kCameraObjectPtr = kObjectPoolBase + 4u * 0x80u; // 0x060c76f4
+inline constexpr std::uint32_t kCameraMinCenterXAddr = kCameraObjectPtr + 44u;  // 0x060c7720 (16.16 fixed, default 160.0)
+inline constexpr std::uint32_t kCameraMaxCenterXAddr = kCameraObjectPtr + 48u;  // 0x060c7724 (16.16 fixed, levelWidth - 160.0)
+inline constexpr std::uint32_t kViewportLeftFixed = 0x060cf5b0;                 // 16.16 fixed camLeft
+inline constexpr std::uint32_t kViewportTopFixed = 0x060cf5b4;                  // 16.16 fixed camTop
+inline constexpr std::uint32_t kViewportRightFixed = 0x060cf5b8;                // 16.16 fixed camRight
+inline constexpr std::uint32_t kViewportBottomFixed = 0x060cf5bc;               // 16.16 fixed camBottom
+inline constexpr std::uint32_t kCameraCenterXFixed = 0x060cf5c8;                // 16.16 fixed camCenterX
+inline constexpr std::uint32_t kCameraCenterYFixed = 0x060cf5cc;                // 16.16 fixed camCenterY
+inline constexpr std::uint32_t kScrollUpdate = 0x060b3208;                      // A0SYS.BIN NBG0 scroll & tile-column streamer
+inline constexpr std::uint32_t kSpriteQueueAdd3CullX = 0x060ba122;              // u16 BE literal 320 (0x0140)
+inline constexpr std::uint32_t kSpriteQueueAdd4CullX = 0x060ba4b8;              // u16 BE literal 320 (0x0140)
+inline constexpr std::uint32_t kSpriteQueueAdd5CullX = 0x060ba660;              // u16 BE literal 320 (0x0140)
+
 } // namespace astal

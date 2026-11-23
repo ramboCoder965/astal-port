@@ -1,0 +1,320 @@
+diff --git a/port/main.cpp b/port/main.cpp
+index 77c1114..1db55a6 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -23,6 +23,7 @@
+ #include "recomp.h"
+ 
+ #include "game_info.h" // generated from games/<id>/game.cfg
++#include <cmath>
+ 
+ #ifdef __ANDROID__
+ #include <SDL3/SDL_main.h> // (the game is a library whose SDL_main its activity calls: port/android.cpp)
+@@ -130,8 +131,9 @@ static void RegisterPortFeatures() {
+                              "taken away). The game runs exactly as without it; it takes two or three times the processor.",
+                              0, {"Off", "1 frame", "2 frames"}});
+     game.features.push_back({"widescreen", "Display", "Widescreen",
+-                             "16:9: fights show more at the sides. The launcher's switch changes with it. Needs high resolution.",
+-                             satrecomp::kFeatureFirstPage});
++                             "4:3 (default): original 4:3 view. 16:9: wider view at the same pixel scale (about 398x224). "
++                             "16:10: moderately wider view (about 358x224). Cutscenes, menus, and single-screen rooms stay 4:3.",
++                             satrecomp::kFeatureFirstPage, {"4:3", "16:9", "16:10"}});
+     // (the Display page: how the picture is fitted to the window, video/gpu.h SetFit; default is native pixels
+     // with exact integer scaling and point sampling, centred)
+     game.features.push_back({"display_scaling", "Display", "Scaling",
+@@ -590,8 +592,13 @@ bool Port::Init() {
+     auto &sat = *saturn;
+     satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
+     RegisterPortFeatures();
+-    // (widescreen as the launcher said, by --widescreen, whatever settings.ini has: launcher.ini keeps it)
+-    satrecomp::LoadFeatures(opt.settingsPath, opt.features + (opt.aspect > 1.34f ? ",widescreen" : ",-widescreen"));
++    // Widescreen CLI flags (--widescreen / --aspect W:H) override settings.ini; otherwise preserve --features / settings.ini.
++    std::string initFeatures = opt.features;
++    if (opt.aspect > 1.34f) {
++        const char *wideChoice = std::fabs(opt.aspect - 1.6f) < 0.05f ? "widescreen=16:10" : "widescreen=16:9";
++        initFeatures = initFeatures.empty() ? wideChoice : (initFeatures + "," + wideChoice);
++    }
++    satrecomp::LoadFeatures(opt.settingsPath, initFeatures);
+ 
+     // The disc's files, for starting it and for the game's native file loading
+     if (!OpenDiscFiles()) {
+@@ -683,7 +690,28 @@ bool Port::Init() {
+     }
+     if (gpu) {
+         gpu->SetScale(opt.internalScale);
+-        ApplyWidescreen(opt.aspect > 1.34f);
++        if (satrecomp::TheGame().pillarbox) {
++            videoRenderer->SetPillarboxExplicit(true);
++        }
++        if (satrecomp::TheGame().widescreenAdjustQuad) {
++            auto fn = satrecomp::TheGame().widescreenAdjustQuad;
++            videoRenderer->SetWidescreenAdjustQuad(
++                [fn](uint32_t addr, uint32_t tex, uint16_t w, uint16_t h,
++                     float corner[4][2], float clip[4], uint32_t extra,
++                     satrecomp::video::Renderer::WideQuadPiece out[2]) -> int {
++                    satrecomp::Game::WideQuadPiece gOut[2]{};
++                    const int n = fn(addr, tex, w, h, corner, clip, extra, gOut);
++                    for (int p = 0; p < n && p < 2; p++) {
++                        for (int i = 0; i < 4; i++) {
++                            out[p].corner[i][0] = gOut[p].corner[i][0];
++                            out[p].corner[i][1] = gOut[p].corner[i][1];
++                            out[p].clip[i] = gOut[p].clip[i];
++                        }
++                    }
++                    return n;
++                });
++        }
++        ApplyWidescreen(satrecomp::FeatureValue("widescreen"));
+         {
+             std::vector<satrecomp::video::Renderer::WideSplit> splits;
+             for (const satrecomp::WideSplit &split : satrecomp::TheGame().wideSplits) {
+@@ -953,8 +981,8 @@ void Port::RunFrame() {
+         }
+     }
+     // (widescreen switched in the menu: from this frame on)
+-    if (gpu && satrecomp::FeatureOn("widescreen") != wideShown) {
+-        ApplyWidescreen(!wideShown);
++    if (gpu && satrecomp::FeatureValue("widescreen") != wideMode) {
++        ApplyWidescreen(satrecomp::FeatureValue("widescreen"));
+     }
+ #ifdef SATRECOMP_OWN_MACHINE
+     if (frame == 0 && powerOn.empty()) {
+@@ -1172,17 +1200,31 @@ void Port::RunAhead() {
+     satrecomp::SetRunningAhead(false);
+ }
+ 
+-void Port::ApplyWidescreen(bool on) {
+-    wideShown = on;
++void Port::ApplyWidescreen(int mode) {
++    wideMode = mode;
+     if (!gpu || !videoRenderer) {
++        satrecomp::SetWideExtra(0);
+         return;
+     }
+-    // So many more of the VDP1's pixels at each side (its 352 are a 4:3 picture's): 16:9, or the shape --aspect asked
+-    const float aspect = opt.aspect > 1.34f ? opt.aspect : 16.0f / 9.0f;
+-    const uint32_t extra = on ? static_cast<uint32_t>((352.0f * aspect * 0.75f - 352.0f) / 2.0f + 0.5f) : 0;
+-    satrecomp::SetPictureAspect(static_cast<float>(352 + 2 * extra) / 352.0f * 4.0f / 3.0f);
+-    gpu->SetAspect(extra ? (352.0f + 2.0f * extra) / 352.0f * 4.0f / 3.0f : 4.0f / 3.0f);
+-    gpu->SetOutputSize(opt.outputWidth ? opt.outputWidth : 704 + 4 * extra, opt.outputHeight);
++    const uint32_t baseW = satrecomp::TheGame().wideBaseWidth ? satrecomp::TheGame().wideBaseWidth : 352u;
++    uint32_t extra = 0;
++    float shownAspect = 4.0f / 3.0f;
++    if (mode > 0) {
++        const float targetAspect = mode == 2 ? (16.0f / 10.0f) : (opt.aspect > 1.34f ? opt.aspect : 16.0f / 9.0f);
++        if (baseW == 320u) {
++            extra = static_cast<uint32_t>(std::max(0.0f, std::round((224.0f * targetAspect - 320.0f) / 2.0f)));
++            shownAspect = extra ? static_cast<float>(baseW + 2u * extra) / 224.0f : (4.0f / 3.0f);
++        } else {
++            extra = static_cast<uint32_t>((352.0f * targetAspect * 0.75f - 352.0f) / 2.0f + 0.5f);
++            shownAspect = extra ? (352.0f + 2.0f * extra) / 352.0f * 4.0f / 3.0f : (4.0f / 3.0f);
++        }
++    }
++    satrecomp::SetWideExtra(extra);
++    satrecomp::SetPictureAspect(shownAspect);
++    gpu->SetAspect(shownAspect);
++    const uint32_t defW = baseW == 320u ? (baseW + 2u * extra) : (704u + 4u * extra);
++    const uint32_t defH = baseW == 320u && opt.outputWidth == 0 ? 224u : opt.outputHeight;
++    gpu->SetOutputSize(opt.outputWidth ? opt.outputWidth : defW, defH);
+     videoRenderer->SetWidescreen(extra);
+ }
+ 
+@@ -1267,8 +1309,8 @@ bool Port::LoadStateData(const std::vector<uint8_t> &stored, std::string &error)
+ }
+ #else
+ void Port::RunAhead() {}
+-void Port::ApplyWidescreen(bool on) {
+-    wideShown = on;
++void Port::ApplyWidescreen(int mode) {
++    wideMode = mode;
+ }
+ bool Port::SaveState(const std::string &, std::string &error) {
+     error = "The reference build has no save states.";
+diff --git a/port/port.h b/port/port.h
+index 3518028..f5a05a6 100644
+--- a/port/port.h
++++ b/port/port.h
+@@ -160,8 +160,8 @@ struct Port {
+     bool stepping = false;
+     // Widescreen switched while playing (the port's "widescreen" feature, which the menu changes): the
+     // picture's shape and how much more the renderer draws at the sides. GPU only.
+-    void ApplyWidescreen(bool on);
+-    bool wideShown = false;
++    void ApplyWidescreen(int mode);
++    int wideMode = 0;
+     void Shutdown();
+     void SaveShot(const std::string &path);
+     // Save states: the whole game as it is between two frames, to a file and back. False (and why, in
+diff --git a/runtime/game.cpp b/runtime/game.cpp
+index 7061b7a..3837a44 100644
+--- a/runtime/game.cpp
++++ b/runtime/game.cpp
+@@ -240,6 +240,7 @@ namespace {
+ } // namespace
+ namespace {
+     float g_aspect = 4.0f / 3.0f;
++    uint32_t g_wideExtra = 0;
+ } // namespace
+ LookInput &Look() {
+     static LookInput look;
+@@ -252,6 +253,12 @@ float PictureAspect() {
+ void SetPictureAspect(float aspect) {
+     g_aspect = aspect;
+ }
++uint32_t WideExtra() {
++    return g_wideExtra;
++}
++void SetWideExtra(uint32_t extra) {
++    g_wideExtra = extra;
++}
+ void SetHudCircles(std::vector<HudCircle> circles) {
+     if (circles != g_circles) {
+         g_circles = std::move(circles);
+diff --git a/runtime/game.h b/runtime/game.h
+index 33a4c14..a731ad5 100644
+--- a/runtime/game.h
++++ b/runtime/game.h
+@@ -125,6 +125,17 @@ struct Game {
+     // sides even where the game draws its 3D floor (a scene framed by its own borders, with whatever the scroll
+     // screens hold beyond them). Not given: never.
+     bool (*pillarbox)() = nullptr;
++    // Widescreen (Milestone 6): optional native VDP1 pixel width (e.g. 320 for 320x224 games; 0 defaults to 352)
++    // and optional per-quad presentation adjustment (e.g. anchoring/splitting VDP1 HUD sprites at original size).
++    struct WideQuadPiece {
++        float corner[4][2];
++        float clip[4];
++    };
++    uint32_t wideBaseWidth = 0;
++    // Returns number of extra split pieces written to `extraOut` (0..2), or 0 for in-place / unchanged.
++    int (*widescreenAdjustQuad)(uint32_t vdp1Address, uint32_t texture, uint16_t width, uint16_t height,
++                                float corner[4][2], float clip[4], uint32_t wideExtra,
++                                WideQuadPiece extraOut[2]) = nullptr;
+     void (*frame)() = nullptr;                                     // after every frame the game ran
+     void (*state)(Archive &ar) = nullptr;                          // the game sources' own state, for save states
+     // A training session is on (the game's own idea of one): the training aids (kFeatureTraining) work only
+@@ -207,6 +218,9 @@ uint64_t HudSerial(); // (goes up when the lines change)
+ // over the game's own picture
+ float PictureAspect();
+ void SetPictureAspect(float aspect);
++// Active widescreen extra pixels per side (0 in 4:3, e.g. 39 in 16:9 for 320x224 -> 398x224).
++uint32_t WideExtra();
++void SetWideExtra(uint32_t extra);
+ 
+ // The player's look controls as they are this frame, for a game's free camera (the window fills them in: a
+ // gamepad's right stick, and the keys I, J, K, L to turn, U and O to come nearer and go farther, unless the
+diff --git a/video/renderer.cpp b/video/renderer.cpp
+index 2f7378c..e75081e 100644
+--- a/video/renderer.cpp
++++ b/video/renderer.cpp
+@@ -872,8 +872,9 @@ void Renderer::GpuEndFrame() {
+         frame.spriteWidth = (m_width >> (doubleWidth || exclusive ? 1 : 0)) + 2 * m_wideExtra;
+         frame.spriteHeight = m_height >> (interlaced ? 1 : 0);
+         frame.width = LineWidth();
+-        // (only a scene with the 3D floor is shown beyond the hardware's picture, and not one the game keeps to it)
+-        frame.blankSides = m_regs2.layerEnabled[1] && !m_pillarbox ? 0 : WideDots();
++        // When the game provides an explicit pillarbox callback, trust it for both RBG0 and NBG-only 2D scenes.
++        // Otherwise preserve satrecomp's default heuristic (only scenes with an RBG0 3D floor widen).
++        frame.blankSides = (m_pillarboxExplicit ? !m_pillarbox : (m_regs2.layerEnabled[1] && !m_pillarbox)) ? 0 : WideDots();
+         frame.height = m_height;
+         frame.interlaced = interlaced;
+         for (uint32 i = 0; i < 5; i++) {
+diff --git a/video/renderer.h b/video/renderer.h
+index 67e9970..0a9c7db 100644
+--- a/video/renderer.h
++++ b/video/renderer.h
+@@ -126,6 +126,18 @@ public:
+     void SetPillarbox(bool on) {
+         m_pillarbox = on;
+     }
++    void SetPillarboxExplicit(bool on) {
++        m_pillarboxExplicit = on;
++    }
++    struct WideQuadPiece {
++        float corner[4][2];
++        float clip[4];
++    };
++    using WidescreenAdjustQuadFn = std::function<int(uint32_t, uint32_t, uint16_t, uint16_t,
++                                                     float[4][2], float[4], uint32_t, WideQuadPiece[2])>;
++    void SetWidescreenAdjustQuad(WidescreenAdjustQuadFn fn) {
++        m_widescreenAdjustQuad = std::move(fn);
++    }
+     void SetGpuFloor(bool on) {
+         m_gpuFloor = on;
+     }
+@@ -317,9 +329,11 @@ private:
+     std::vector<WideSplit> m_wideSplits;
+     bool m_wideSplitsOn = true;
+     bool m_pillarbox = false;
++    bool m_pillarboxExplicit = false;
++    WidescreenAdjustQuadFn m_widescreenAdjustQuad;
+     void SplitLine(uint32 layer, uint32 row, uint32 *line) const;
+     void WidenWindow(std::vector<uint8> &line) const;
+-    void WidenQuad(Quad &quad) const;
++    void WidenQuad(size_t quadIndex, uint32_t vdp1Address);
+     void DoubleInterlaceQuad(Quad &quad) const;
+     uint32 m_width = 320, m_height = 224;
+     uint32 m_backColor = 0;
+diff --git a/video/vdp1.cpp b/video/vdp1.cpp
+index 5114d1d..a3a4265 100644
+--- a/video/vdp1.cpp
++++ b/video/vdp1.cpp
+@@ -75,7 +75,7 @@ void Renderer::Vdp1AddQuad(const Command &cmd, const int corners[4][2], uint16 f
+     }
+     quad.lines = static_cast<uint16>(std::min(lines + 1, 0x3FFF));
+     DoubleInterlaceQuad(quad);
+-    WidenQuad(quad);
++    WidenQuad(m_frame.quads.size() - 1, cmd.address);
+ }
+ 
+ // Double interlace (FBCR's DIE, with the VDP2 showing a double-density picture): the game draws a picture of
+@@ -99,11 +99,12 @@ void Renderer::DoubleInterlaceQuad(Quad &quad) const {
+ 
+ // Widescreen: the drawing area has more columns on both sides. Everything moves right by that much, and
+ // clipping at the hardware picture's left or right edge becomes clipping at the wider area's.
+-void Renderer::WidenQuad(Quad &quad) const {
++void Renderer::WidenQuad(size_t quadIndex, uint32_t vdp1Address) {
+     const float extra = static_cast<float>(m_wideExtra);
+-    if (extra == 0) {
++    if (extra == 0 || quadIndex >= m_frame.quads.size()) {
+         return;
+     }
++    Quad &quad = m_frame.quads[quadIndex];
+     const float width = static_cast<float>(m_width > 352 ? m_width >> 1 : m_width);
+     for (auto &corner : quad.corner) {
+         corner[0] += extra;
+@@ -114,6 +115,26 @@ void Renderer::WidenQuad(Quad &quad) const {
+         quad.clipOut[0] += extra;
+         quad.clipOut[2] += extra;
+     }
++    if (!m_pillarbox && m_widescreenAdjustQuad) {
++        WideQuadPiece pieces[2]{};
++        const int extraCount = m_widescreenAdjustQuad(vdp1Address, quad.texture, quad.width, quad.height,
++                                                      quad.corner, quad.clip, m_wideExtra, pieces);
++        if (extraCount > 0) {
++            const Quad base = m_frame.quads[quadIndex];
++            const int n = std::min(extraCount, 2);
++            for (int p = 0; p < n; p++) {
++                Quad copy = base;
++                for (int i = 0; i < 4; i++) {
++                    copy.corner[i][0] = pieces[p].corner[i][0];
++                    copy.corner[i][1] = pieces[p].corner[i][1];
++                }
++                for (int i = 0; i < 4; i++) {
++                    copy.clip[i] = pieces[p].clip[i];
++                }
++                m_frame.quads.push_back(copy);
++            }
++        }
++    }
+ }
+ 
+ void Renderer::Vdp1AddLine(const Command &cmd, const int from[2], const int to[2], uint16 gouraudFrom, uint16 gouraudTo) {
+@@ -142,7 +163,7 @@ void Renderer::Vdp1AddLine(const Command &cmd, const int from[2], const int to[2
+     const uint16 gouraud[4] = {gouraudFrom, gouraudTo, gouraudTo, gouraudFrom};
+     Vdp1FinishQuad(quad, cmd, kQuadFlat, gouraud);
+     DoubleInterlaceQuad(quad);
+-    WidenQuad(quad);
++    WidenQuad(m_frame.quads.size() - 1, cmd.address);
+ }
+ 
+ void Renderer::Vdp1FinishQuad(Quad &quad, const Command &cmd, uint16 flags, const uint16 *gouraud) {

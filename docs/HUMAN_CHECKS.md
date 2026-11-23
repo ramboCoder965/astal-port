@@ -96,3 +96,16 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   2. **Fit (sharp-bilinear) vs Smooth**: Confirm `Fit (sharp-bilinear)` fills display height with crisp pixel interiors and even pixel widths (no shimmering pixels while scrolling), and `Fill` (stretch) stays off by default.
   3. **High-res sprites & zoom enhancement**: Toggle `High-res sprites & zoom (enhancement)` On in a stage with scaled/rotated sprites (`R11`, `R22`, `R31`) and confirm cleaner edges using original point-sampled texels without altering pixel art.
   4. **Display modes**: Confirm `Windowed`, `Borderless fullscreen`, and `Exclusive fullscreen` (with the display's enumerated resolutions in `Fullscreen resolution`) switch cleanly on both Linux and real Windows hardware.
+
+## Milestone 6 — Widescreen (16:9 / 16:10, HUD Anchoring & Per-Stage Pillarbox)
+
+- **Commands to run**:
+  - 16:9 (`398x224` native pixels): `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --video gpu --widescreen` (or `--features widescreen=16:9`)
+  - 16:10 (`358x224` native pixels): `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --video gpu --aspect 16:10` (or `--features widescreen=16:10`)
+  - Default remains `4:3` (`320x224`); toggle **Widescreen** (`4:3` / `16:9` / `16:10`) live in the Display menu.
+  - Saved headless captures are available under `work/astal/m6-accept/` (`r11-16x9`, `r11-16x10`, `r12..r64`, `boot-apt`, `mode03-bpt`).
+- **What to look for**:
+  1. **All 10 scrolling action stages (`R11`, `R12`, `R13`, `R21`, `R22`, `R23`, `R31`, `R41`, `R42`, `R51`)**: Confirm wider view at original pixel scale with no blank or wrapped tile columns at level start, mid-stage scrolling, or level end, and that line-scroll water/heat effects (`R31`, `R22`), fades, and shadows cover the full width.
+  2. **HUD anchoring**: Confirm the bottom HUD (lives, P1/P2 apples & trays, center crystal gauge, 1P/2P label, bird oval) stays at its original 1:1 pixel size with left/right groups anchored flush to the left and right edges.
+  3. **4:3-only scenes stay cleanly pillarboxed**: Confirm logos (`LOG.BIN`), opening artwork (`APT.BIN`), Cinepak cutscenes (`BPT.BIN`, `CPT.BIN`), title/menus (`R94`, `TIT.BIN`), clear demos (`R19..R49`), and all 6 single-screen boss arenas (`R14`, `R24`, `R33`, `R43`, `R53`, `R64`) display with clean black side bars and no unmapped VRAM artifacts.
+  4. **Gameplay & controls**: Play through stages in 16:9 and 16:10 on Linux and real Windows hardware to confirm enemy spawning, sprite visibility at screen edges, and camera clamping feel natural.
