@@ -1,0 +1,1331 @@
+diff --git a/port/frame_pacer.h b/port/frame_pacer.h
+new file mode 100644
+index 0000000..60347c0
+--- /dev/null
++++ b/port/frame_pacer.h
+@@ -0,0 +1,142 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Fixed-step Saturn NTSC simulation clock with decoupled presentation pacing
++// for Off (original 60 Hz), 60, 90, 120, and Match display modes.
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++
++namespace port {
++
++enum class FrameRateMode : int {
++    Off = 0,          // Original ~60 Hz, lowest latency (no interpolation)
++    Fps60 = 1,        // 60 fps paced (no interpolation)
++    Fps90 = 2,        // 90 fps (1.5x of 60 Hz, timestamp-paced; VRR recommended)
++    Fps120 = 3,       // 120 fps (exact 2x of 60 Hz)
++    MatchDisplay = 4, // Match current display refresh rate
++};
++
++class FramePacer {
++public:
++    static constexpr double kNtscFieldHz = 59.8261;
++    static constexpr double kNtscTickNs = 1e9 / kNtscFieldHz;
++
++    void Reset(uint64_t startNs) {
++        m_startNs = startNs;
++        m_tickCount = 0;
++        m_presentCount = 0;
++        m_lastTickNs = startNs;
++        m_nextTickNs = startNs;
++        m_nextPresentNs = startNs;
++    }
++
++    // Effective tick period in nanoseconds for a given speed percentage (100 = normal).
++    static double TickPeriodNs(int speedPct) {
++        const int clamped = std::max(speedPct, 1);
++        return kNtscTickNs * (100.0 / static_cast<double>(clamped));
++    }
++
++    // Target presentation frequency in Hz for the selected mode and display refresh rate.
++    static double TargetPresentHz(FrameRateMode mode, double displayRefreshHz) {
++        switch (mode) {
++        case FrameRateMode::Off:
++        case FrameRateMode::Fps60:
++            return kNtscFieldHz;
++        case FrameRateMode::Fps90:
++            return kNtscFieldHz * 1.5; // 89.73915 Hz (1.5x of NTSC field rate)
++        case FrameRateMode::Fps120:
++            return kNtscFieldHz * 2.0; // 119.6522 Hz (exact 2x of NTSC field rate)
++        case FrameRateMode::MatchDisplay:
++            if (displayRefreshHz > kNtscFieldHz + 1.0 && displayRefreshHz <= 480.0) {
++                return displayRefreshHz;
++            }
++            return kNtscFieldHz;
++        }
++        return kNtscFieldHz;
++    }
++
++    static bool UsesInterpolation(FrameRateMode mode, double displayRefreshHz) {
++        return TargetPresentHz(mode, displayRefreshHz) > kNtscFieldHz + 1.0;
++    }
++
++    // Monotonic deadline for the Nth simulation tick (1-based after startNs).
++    // Strictly independent of presentation rate so total wall time is identical
++    // across Off / 60 / 90 / 120 / Match display.
++    uint64_t TickDeadlineNs(uint64_t tickIndex, int speedPct = 100) const {
++        return m_startNs + static_cast<uint64_t>(std::llround(static_cast<double>(tickIndex) * TickPeriodNs(speedPct)));
++    }
++
++    // Returns how many simulation ticks are due at `nowNs` (clamped to avoid spiral of death),
++    // updating internal tick deadlines monotonically.
++    int ConsumeDueTicks(uint64_t nowNs, int speedPct, int maxCatchup = 4) {
++        const double tickNs = TickPeriodNs(speedPct);
++        int ticks = 0;
++        while (nowNs >= m_nextTickNs && ticks < maxCatchup) {
++            m_lastTickNs = m_nextTickNs;
++            m_tickCount++;
++            m_nextTickNs = m_startNs + static_cast<uint64_t>(std::llround(static_cast<double>(m_tickCount) * tickNs));
++            ticks++;
++        }
++        // If stalled far behind (e.g. debugger/menu pause), rebase without corrupting phase.
++        if (nowNs > m_nextTickNs + static_cast<uint64_t>(tickNs * static_cast<double>(maxCatchup))) {
++            m_startNs = nowNs - static_cast<uint64_t>(std::llround(static_cast<double>(m_tickCount) * tickNs));
++            m_lastTickNs = nowNs;
++            m_nextTickNs = m_startNs + static_cast<uint64_t>(std::llround(static_cast<double>(m_tickCount + 1) * tickNs));
++        }
++        return ticks;
++    }
++
++    // Computes interpolation fraction alpha in [0.0, 1.0] for presenting at `nowNs`
++    // between the last two completed simulation ticks (T-1 and T).
++    float InterpolationAlpha(uint64_t nowNs, FrameRateMode mode, double displayRefreshHz, int speedPct = 100) const {
++        if (!UsesInterpolation(mode, displayRefreshHz) || m_tickCount < 2) {
++            return 1.0f;
++        }
++        const double tickNs = TickPeriodNs(speedPct);
++        if (tickNs <= 0.0) {
++            return 1.0f;
++        }
++        if (nowNs <= m_lastTickNs) {
++            return 0.0f;
++        }
++        const double elapsed = static_cast<double>(nowNs - m_lastTickNs);
++        return static_cast<float>(std::clamp(elapsed / tickNs, 0.0, 1.0));
++    }
++
++    // True when a presentation frame is due at `nowNs`.
++    bool ShouldPresent(uint64_t nowNs) const {
++        return nowNs >= m_nextPresentNs;
++    }
++
++    // Advances the presentation deadline and returns the next wake timestamp (ns).
++    uint64_t NextWakeNs(uint64_t nowNs, FrameRateMode mode, double displayRefreshHz, int speedPct = 100) {
++        const double presentHz = TargetPresentHz(mode, displayRefreshHz) * (static_cast<double>(std::max(speedPct, 1)) / 100.0);
++        const double presentPeriodNs = 1e9 / std::max(presentHz, 1.0);
++        if (nowNs >= m_nextPresentNs) {
++            m_presentCount++;
++            const uint64_t candidate = m_startNs + static_cast<uint64_t>(std::llround(static_cast<double>(m_presentCount) * presentPeriodNs));
++            if (candidate <= nowNs) {
++                m_presentCount = static_cast<uint64_t>(std::floor(static_cast<double>(nowNs - m_startNs) / presentPeriodNs)) + 1;
++                m_nextPresentNs = m_startNs + static_cast<uint64_t>(std::llround(static_cast<double>(m_presentCount) * presentPeriodNs));
++            } else {
++                m_nextPresentNs = candidate;
++            }
++        }
++        return std::min(m_nextTickNs, m_nextPresentNs);
++    }
++
++    uint64_t TickCount() const { return m_tickCount; }
++    uint64_t PresentCount() const { return m_presentCount; }
++    uint64_t NextTickNs() const { return m_nextTickNs; }
++
++private:
++    uint64_t m_startNs = 0;
++    uint64_t m_tickCount = 0;
++    uint64_t m_presentCount = 0;
++    uint64_t m_lastTickNs = 0;
++    uint64_t m_nextTickNs = 0;
++    uint64_t m_nextPresentNs = 0;
++};
++
++} // namespace port
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index c256ecf..ead4fb4 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -2,6 +2,7 @@
+ // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
+ // Windowed frontend: SDL3 window, audio and input around Port::RunFrame().
+ #include "bindings.h"
++#include "frame_pacer.h"
+ #include "game.h"
+ #include "hud.h"
+ #include "png_write.h"
+@@ -10,6 +11,7 @@
+ #include "touch.h"
+ 
+ #include "../video/gpu.h"
++#include "../video/renderer.h"
+ 
+ #include <SDL3/SDL.h>
+ 
+@@ -174,10 +176,10 @@ int RunWindowed(Port &port) {
+                 fprintf(stderr, "SDL window: %s\n", SDL_GetError());
+                 return false;
+             }
+-            // (frames are paced here, to the Saturn's field rate; no waiting for the display on top of that)
+-            // (where the display has no presenting at once, as Android's often has not: the newest frame at the next
+-            // refresh, never a queue of them)
+-            if (SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
++            const bool wantVsync = satrecomp::FeatureValue("vsync") != 0;
++            if (wantVsync) {
++                SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
++            } else if (SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
+                 SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_IMMEDIATE);
+             } else if (SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_MAILBOX)) {
+                 SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX);
+@@ -192,7 +194,7 @@ int RunWindowed(Port &port) {
+             fprintf(stderr, "SDL window: %s\n", SDL_GetError());
+             return false;
+         }
+-        SDL_SetRenderVSync(renderer, 0);
++        SDL_SetRenderVSync(renderer, satrecomp::FeatureValue("vsync") != 0 ? 1 : 0);
+         return true;
+     };
+     auto closeWindow = [&]() {
+@@ -410,7 +412,7 @@ int RunWindowed(Port &port) {
+         }
+     };
+ 
+-    const double kFrameNs = 1e9 / 59.8261; // NTSC Saturn field rate
++    const double kFrameNs = FramePacer::kNtscTickNs; // NTSC Saturn field rate
+ #ifdef __ANDROID__
+     const bool speedLog = true;
+ #else
+@@ -418,6 +420,20 @@ int RunWindowed(Port &port) {
+ #endif
+     uint64_t speedFrom = SDL_GetTicksNS(), speedPass = speedFrom, speedLongest = 0, speedFrame = 0;
+     uint64_t nextFrame = SDL_GetTicksNS();
++    FramePacer pacer;
++    pacer.Reset(nextFrame);
++    int shownVsync = satrecomp::FeatureValue("vsync");
++    uint64_t shownInterpSerial = 0;
++    auto queryDisplayRefresh = [&]() -> double {
++        if (window) {
++            if (const SDL_DisplayID did = SDL_GetDisplayForWindow(window)) {
++                if (const SDL_DisplayMode *dm = SDL_GetCurrentDisplayMode(did); dm && dm->refresh_rate > 1.0f) {
++                    return static_cast<double>(dm->refresh_rate);
++                }
++            }
++        }
++        return FramePacer::kNtscFieldHz;
++    };
+     bool running = true;
+     uint64_t pass = 0, loggedFrame = ~0ull;
+     const uint64_t startedAt = SDL_GetTicksNS();
+@@ -430,6 +446,21 @@ int RunWindowed(Port &port) {
+         if (port.gpu) {
+             port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
+         }
++        if (const int vsyncVal = satrecomp::FeatureValue("vsync"); vsyncVal != shownVsync) {
++            shownVsync = vsyncVal;
++            const bool wantVsync = vsyncVal != 0;
++            if (port.gpu && !shaded) {
++                if (wantVsync) {
++                    SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC);
++                } else if (SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) {
++                    SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_IMMEDIATE);
++                } else if (SDL_WindowSupportsGPUPresentMode(port.gpuDevice, window, SDL_GPU_PRESENTMODE_MAILBOX)) {
++                    SDL_SetGPUSwapchainParameters(port.gpuDevice, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX);
++                }
++            } else if (renderer) {
++                SDL_SetRenderVSync(renderer, wantVsync ? 1 : 0);
++            }
++        }
+         if (const int shader = satrecomp::FeatureValue("display_shader"); shader != shownShader) {
+             shownShader = shader;
+             const std::string wanted = port.ShaderPreset();
+@@ -748,9 +779,34 @@ int RunWindowed(Port &port) {
+         }
+         const bool runs = !paused || stepFrame;
+         stepFrame = false;
++        const FrameRateMode fpsMode = static_cast<FrameRateMode>(std::clamp(satrecomp::FeatureValue("frame_rate"), 0, 4));
++        const double displayHz = queryDisplayRefresh();
++        const bool useInterp = !port.opt.unthrottled && !paused && port.menu.Speed() == 100 &&
++                               FramePacer::UsesInterpolation(fpsMode, displayHz);
++        if (port.videoRenderer) {
++            port.videoRenderer->SetInterpEnabled(useInterp);
++        }
++        bool presentedInterp = false;
+         if (runs) {
+             port.stepping = paused; // (a frame at a time: no run-ahead)
+-            port.RunFrame();
++            if (useInterp) {
++                const uint64_t nowNs = SDL_GetTicksNS();
++                const int dueTicks = pacer.ConsumeDueTicks(nowNs, port.menu.Speed());
++                for (int t = 0; t < dueTicks && (port.opt.frames == 0 || port.frame < port.opt.frames); t++) {
++                    port.RunFrame();
++                    if (audio.stream && !audio.pending.empty()) {
++                        SDL_PutAudioStreamData(audio.stream, audio.pending.data(),
++                                               static_cast<int>(audio.pending.size() * sizeof(int16_t)));
++                    }
++                    audio.pending.clear();
++                }
++                if (pacer.ShouldPresent(nowNs)) {
++                    const float alpha = pacer.InterpolationAlpha(nowNs, fpsMode, displayHz, port.menu.Speed());
++                    presentedInterp = port.RenderInterpolatedFrame(alpha);
++                }
++            } else {
++                port.RunFrame();
++            }
+         } else {
+             audio.pending.clear();
+         }
+@@ -795,18 +851,27 @@ int RunWindowed(Port &port) {
+             {
+                 std::lock_guard lock(port.fbMutex);
+                 static uint64_t hudSerial = 0;
+-                if ((port.fbSerial != shownSerial || hudSerial != HudShownSerial()) && port.fbWidth && port.fbHeight) {
+-                    shownSerial = port.fbSerial;
++                const bool useInterpFb = presentedInterp && port.interpFbWidth && port.interpFbHeight && !port.interpFb.empty();
++                const uint32_t srcW = useInterpFb ? port.interpFbWidth : port.fbWidth;
++                const uint32_t srcH = useInterpFb ? port.interpFbHeight : port.fbHeight;
++                const bool dirty = useInterpFb ? (port.interpFbSerial != shownInterpSerial || hudSerial != HudShownSerial())
++                                               : (port.fbSerial != shownSerial || hudSerial != HudShownSerial());
++                if (dirty && srcW && srcH) {
++                    if (useInterpFb) {
++                        shownInterpSerial = port.interpFbSerial;
++                    } else {
++                        shownSerial = port.fbSerial;
++                    }
+                     hudSerial = HudShownSerial();
+-                    if (!shaded && (!texture || texW != port.fbWidth || texH != port.fbHeight)) {
++                    if (!shaded && (!texture || texW != srcW || texH != srcH)) {
+                         if (texture) {
+                             SDL_DestroyTexture(texture);
+                         }
+-                        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR8888, SDL_TEXTUREACCESS_STREAMING, port.fbWidth, port.fbHeight);
++                        texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR8888, SDL_TEXTUREACCESS_STREAMING, srcW, srcH);
+                     }
+-                    texW = port.fbWidth;
+-                    texH = port.fbHeight;
+-                    softwareShown = port.fb;
++                    texW = srcW;
++                    texH = srcH;
++                    softwareShown = useInterpFb ? port.interpFb : port.fb;
+                     DrawHud(softwareShown.data(), static_cast<int>(texW), static_cast<int>(texH));
+                     if (!shaded) {
+                         SDL_UpdateTexture(texture, nullptr, softwareShown.data(), static_cast<int>(texW * sizeof(uint32_t)));
+@@ -840,12 +905,22 @@ int RunWindowed(Port &port) {
+         }
+ 
+         if (!port.opt.unthrottled) {
+-            nextFrame += static_cast<uint64_t>(kFrameNs * 100 / port.menu.Speed());
+-            const uint64_t now = SDL_GetTicksNS();
+-            if (now < nextFrame) {
+-                SDL_DelayPrecise(nextFrame - now);
+-            } else if (now - nextFrame > 100'000'000ull) {
+-                nextFrame = now; // fell far behind (paused, moved window): don't try to catch up
++            if (useInterp) {
++                const uint64_t now = SDL_GetTicksNS();
++                const uint64_t wakeNs = pacer.NextWakeNs(now, fpsMode, displayHz, port.menu.Speed());
++                if (wakeNs > now) {
++                    SDL_DelayPrecise(wakeNs - now);
++                }
++                nextFrame = pacer.NextTickNs();
++            } else {
++                nextFrame += static_cast<uint64_t>(kFrameNs * 100 / port.menu.Speed());
++                const uint64_t now = SDL_GetTicksNS();
++                if (now < nextFrame) {
++                    SDL_DelayPrecise(nextFrame - now);
++                } else if (now - nextFrame > 100'000'000ull) {
++                    nextFrame = now; // fell far behind (paused, moved window): don't try to catch up
++                }
++                pacer.Reset(nextFrame);
+             }
+         }
+     }
+diff --git a/port/main.cpp b/port/main.cpp
+index a38fea8..2c34743 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -166,6 +166,17 @@ static void RegisterPortFeatures() {
+                              "How large the window opens, in times 240 lines (it can be made any size by dragging its "
+                              "edges; full screen is on the launcher's first page and F11).",
+                              0, {"3x", "2x", "4x", "5x", "6x"}});
++    game.features.push_back({"frame_rate", "Display", "Frame rate",
++                             "Off: original 60 Hz presentation with lowest latency (default). 60: 60 fps paced. "
++                             "90, 120, Match display: draw interpolated in-between frames above the 60 Hz logic tick "
++                             "rate (game logic speed never changes). Interpolation costs one tick of latency. 120 is "
++                             "an exact 2x of 60; 90 is 1.5x (uneven fractions paced by timestamp; variable-refresh "
++                             "display recommended).",
++                             0, {"Off", "60", "90", "120", "Match display"}});
++    game.features.push_back({"vsync", "Display", "VSync",
++                             "Off: present frames by timestamp without fixed-refresh blocking (supports variable-refresh "
++                             "/ VRR displays). On: synchronize presentation to the display vertical blank.",
++                             0, {"Off", "On"}});
+ }
+ 
+ // The Display page's Shader's presets, in the order of its choices after Off (the folders and files of RetroArch's
+@@ -623,6 +634,17 @@ bool Port::Init() {
+ 
+     // The picture: drawn by the GPU, or in software at the original resolution
+     videoRenderer = &sat.Video();
++    if (satrecomp::TheGame().commandIdentity) {
++        videoRenderer->SetCommandIdentityCallback(satrecomp::TheGame().commandIdentity);
++    }
++    videoRenderer->SetInterpEnabled(satrecomp::FeatureValue("frame_rate") >= 2 || opt.interpShotEvery != 0);
++    videoRenderer->SetInterpFrameCallback([this](uint32_t *pixels, uint32_t width, uint32_t height) {
++        std::lock_guard lock(fbMutex);
++        interpFb.assign(pixels, pixels + static_cast<size_t>(width) * height);
++        interpFbWidth = width;
++        interpFbHeight = height;
++        interpFbSerial++;
++    });
+     using Mode = satrecomp::video::Renderer::Mode;
+     const auto onFrame = [this](uint32_t *pixels, uint32_t width, uint32_t height) {
+         std::lock_guard lock(fbMutex);
+@@ -675,6 +697,19 @@ bool Port::Init() {
+                 }
+             }
+         });
++        videoRenderer->SetInterpGpuFrameCallback([this](const satrecomp::video::Frame &frame) {
++            gpu->Draw(frame);
++            if (opt.headless && opt.interpShotEvery) {
++                std::vector<uint32_t> pixels;
++                if (gpu->Read(pixels)) {
++                    std::lock_guard lock(fbMutex);
++                    interpFb.swap(pixels);
++                    interpFbWidth = gpu->OutputWidth();
++                    interpFbHeight = gpu->OutputHeight();
++                    interpFbSerial++;
++                }
++            }
++        });
+     } else {
+         videoRenderer->SetMode(Mode::Software, onFrame);
+         // (no widescreen in software: its row would do nothing)
+@@ -955,10 +990,32 @@ void Port::RunFrame() {
+         fprintf(hashFile, "%llu %016llx\n", static_cast<unsigned long long>(frame),
+                 static_cast<unsigned long long>(StateHash()));
+     }
++    // Headless interpolation verification: render in-between presentation frame(s) after canonical
++    // tick screenshot & StateHash so interpolation exercises the full pipeline with zero feedback.
++    if (opt.headless && videoRenderer && (satrecomp::FeatureValue("frame_rate") >= 2 || opt.interpShotEvery)) {
++        const int mode = satrecomp::FeatureValue("frame_rate");
++        const float alpha = mode == 2 ? ((frame & 1) ? (2.0f / 3.0f) : (1.0f / 3.0f)) : 0.5f;
++        if (RenderInterpolatedFrame(alpha) && opt.interpShotEvery && frame % opt.interpShotEvery == 0) {
++            std::lock_guard lock(fbMutex);
++            if (interpFbWidth && interpFbHeight && !interpFb.empty()) {
++                char path[1024];
++                snprintf(path, sizeof(path), "%s%06llu.png", opt.interpShotPrefix.c_str(), static_cast<unsigned long long>(frame));
++                WritePng(path, interpFb.data(), interpFbWidth, interpFbHeight);
++            }
++        }
++    }
+     // (after the pictures and the hash: those are of the frame itself)
+     RunAhead();
+ }
+ 
++bool Port::RenderInterpolatedFrame(float alpha) {
++    if (!videoRenderer) {
++        return false;
++    }
++    const bool disallow = satrecomp::TheGame().disallowInterpolation && satrecomp::TheGame().disallowInterpolation();
++    return videoRenderer->RenderInterpolated(alpha, disallow);
++}
++
+ void Port::MenuAct(Menu::Action action) {
+     if (action == Menu::Action::None) {
+         return;
+@@ -1566,6 +1623,11 @@ int main(int argc, char **argv) {
+             auto colon = v.find(':');
+             o.shotEvery = atoi(v.substr(0, colon).c_str());
+             o.shotPrefix = colon == std::string::npos ? "shot_" : v.substr(colon + 1);
++        } else if (a == "--interp-shot-every") {
++            std::string v = next();
++            auto colon = v.find(':');
++            o.interpShotEvery = atoi(v.substr(0, colon).c_str());
++            o.interpShotPrefix = colon == std::string::npos ? "interp_" : v.substr(colon + 1);
+         } else if (a == "--hash-log") {
+             o.hashLog = next();
+         } else if (a == "--movie") {
+diff --git a/port/port.h b/port/port.h
+index a4309e0..3518028 100644
+--- a/port/port.h
++++ b/port/port.h
+@@ -57,6 +57,7 @@ struct Options {
+     std::string moviePlay;    // input movie to replay
+     std::string movieRecord;  // input movie to write
+     std::string shotPrefix;   // PNG prefix for --shot-every
++    std::string interpShotPrefix; // PNG prefix for --interp-shot-every (interpolated mid-frame capture)
+     std::string hashLog;      // per-frame state hash log
+     std::string recordBlocks; // block database to update (see runtime/recomp.h)
+     std::string cpuMode = "native"; // native | free | recomp | interp | pure
+@@ -72,6 +73,7 @@ struct Options {
+     uint64_t autoSeed = 0;    // nonzero: random input (exploration), seeded
+     uint64_t autoFrom = 0;    // first frame of random input
+     uint32_t shotEvery = 0;
++    uint32_t interpShotEvery = 0;
+     bool headless = false;
+     bool fullscreen = false;
+     bool mute = false;
+@@ -99,6 +101,11 @@ struct Port {
+     std::vector<uint32_t> fb;
+     uint32_t fbWidth = 0, fbHeight = 0;
+     uint64_t fbSerial = 0;
++    // Presentation-only interpolated frame buffer (never hashed by StateHash)
++    std::vector<uint32_t> interpFb;
++    uint32_t interpFbWidth = 0, interpFbHeight = 0;
++    uint64_t interpFbSerial = 0;
++    bool RenderInterpolatedFrame(float alpha);
+ 
+     // Pad states (pressed bits) for the current frame
+     std::atomic<uint16_t> pad[2] = {0, 0};
+diff --git a/runtime/game.cpp b/runtime/game.cpp
+index e3e01ec..7061b7a 100644
+--- a/runtime/game.cpp
++++ b/runtime/game.cpp
+@@ -2,6 +2,7 @@
+ // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
+ #include "game.h"
+ 
++#include <cctype>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+@@ -81,11 +82,36 @@ void LoadFeatures(const std::string &settingsPath, const std::string &list) {
+     while (std::getline(names, name, ',')) {
+         name = Trim(name);
+         if (!name.empty()) {
+-            // (NAME, -NAME, or NAME=N for one of a feature's choices)
++            // (NAME, -NAME, or NAME=N / NAME=CHOICE for one of a feature's choices)
+             const bool off = name[0] == '-';
+             const size_t equals = name.find('=');
+             if (equals != std::string::npos) {
+-                g_on[name.substr(0, equals)] = atoi(name.c_str() + equals + 1);
++                const std::string key = Trim(name.substr(0, equals));
++                const std::string val = Trim(name.substr(equals + 1));
++                int resolved = atoi(val.c_str());
++                for (const Feature &f : TheGame().features) {
++                    if (key == f.name && !f.choices.empty()) {
++                        auto eqIgnoreCase = [](const std::string &a, const char *b) {
++                            const size_t n = strlen(b);
++                            if (a.size() != n) return false;
++                            for (size_t k = 0; k < n; k++) {
++                                if (std::tolower(static_cast<unsigned char>(a[k])) !=
++                                    std::tolower(static_cast<unsigned char>(b[k]))) {
++                                    return false;
++                                }
++                            }
++                            return true;
++                        };
++                        for (size_t idx = 0; idx < f.choices.size(); idx++) {
++                            if (eqIgnoreCase(val, f.choices[idx])) {
++                                resolved = static_cast<int>(idx);
++                                break;
++                            }
++                        }
++                        break;
++                    }
++                }
++                g_on[key] = resolved;
+             } else {
+                 g_on[off ? name.substr(1) : name] = off ? 0 : 1;
+             }
+diff --git a/runtime/game.h b/runtime/game.h
+index 558ea9e..33a4c14 100644
+--- a/runtime/game.h
++++ b/runtime/game.h
+@@ -133,6 +133,11 @@ struct Game {
+     // Not to run ahead now (the port's run-ahead): a moment whose workings a save state does not wholly
+     // hold, so that frames run and taken back would change it. Not given: run-ahead whenever it is on.
+     bool (*noRunAhead)() = nullptr;
++    // Frame interpolation above 60 Hz (Milestone 4): returns the stable 64-bit object/part identity that
++    // issued the VDP1 command at `vdp1Address` (0 if untracked), and whether interpolation should snap this
++    // tick (video cutscenes, pause, or scene cuts).
++    uint64_t (*commandIdentity)(uint32_t vdp1Address) = nullptr;
++    bool (*disallowInterpolation)() = nullptr;
+ };
+ // Filled in by RegisterGame (lift.h)
+ Game &TheGame();
+diff --git a/runtime/recomp.cpp b/runtime/recomp.cpp
+index c968ae8..990f635 100644
+--- a/runtime/recomp.cpp
++++ b/runtime/recomp.cpp
+@@ -1546,6 +1546,29 @@ bool Call(SH2 &cpu, uint64_t target, int retBlock, uint32_t ret) {
+     unsigned block = 0;
+     for (e = r->table[offset >> 1]; e; e = e->next) {
+         if (e->lift) {
++            if (offset + e->size > r->size) {
++                continue;
++            }
++            if (!e->code) {
++                if (LiftHash(r->mem + offset, e->size) != e->lift->hash) {
++                    continue;
++                }
++                e->code = rt.codeStore.emplace_back(r->mem + offset, r->mem + offset + e->size).data();
++            }
++            if (!SameCode(r->mem + offset, e->code, e->size)) {
++                continue;
++            }
++            if (!e->lift->rewrite) {
++                Guest guest(cpu);
++                if (!e->lift->fn(guest)) {
++                    continue; // Observer declined replacement; run native callee normally inside Call()
++                }
++                Access::SetWaiting(cpu, false);
++                ++SATRECOMP_ACTIVITY;
++                e->runs++;
++                return Access::PC(cpu) == ret && !Access::InDelaySlot(cpu) && !Access::InterruptRaised(cpu) &&
++                       Access::Cycles(cpu) < target;
++            }
+             return false;
+         }
+         if (e->start != 0) {
+diff --git a/video/frame.h b/video/frame.h
+index c5cd2c4..ef0c08f 100644
+--- a/video/frame.h
++++ b/video/frame.h
+@@ -44,6 +44,9 @@ struct Frame {
+     std::vector<std::vector<uint8_t>> vram; // 512 KiB each
+     uint32_t spriteWidth = 352, spriteHeight = 224; // the part of the VDP1 framebuffer that is shown
+     bool resetSprites = false; // the backend's framebuffers are of another moment (a state was loaded): empty them first
++    // Presentation-only interpolated frame: draw VDP1 events into a scratch sprite target and compose from it
++    // without touching the simulation's double-buffered VDP1 framebuffers.
++    bool directDisplayDraw = false;
+ 
+     // VDP2: the picture's size, and for every layer an image of that size, colour in RGB and priority (0: no
+     // pixel) in A. Rows are those of the picture (an interlaced picture keeps the other field's rows).
+diff --git a/video/gpu.cpp b/video/gpu.cpp
+index a1604b1..2735585 100644
+--- a/video/gpu.cpp
++++ b/video/gpu.cpp
+@@ -204,6 +204,7 @@ void Gpu::Shutdown() {
+         Release(texture);
+     }
+     Release(m_spritesCopy);
++    Release(m_spritesInterp);
+     for (auto *&texture : m_keptSprites) {
+         Release(texture);
+     }
+@@ -327,9 +328,18 @@ bool Gpu::Prepare(const Frame &frame) {
+         }
+         Release(m_spritesCopy);
+         m_spritesCopy = Texture(SDL_GPU_TEXTUREFORMAT_R16_UINT, m_spriteWidth * scale, m_spriteHeight * scale, false);
+-        if (!m_spritesCopy) {
++        Release(m_spritesInterp);
++        m_spritesInterp = Texture(SDL_GPU_TEXTUREFORMAT_R16_UINT, m_spriteWidth * scale, m_spriteHeight * scale, true);
++        if (!m_spritesCopy || !m_spritesInterp) {
+             return false;
+         }
++        {
++            SDL_GPUColorTargetInfo target{};
++            target.texture = m_spritesInterp;
++            target.load_op = SDL_GPU_LOADOP_CLEAR;
++            target.store_op = SDL_GPU_STOREOP_STORE;
++            SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &target, 1, nullptr));
++        }
+         SDL_SubmitGPUCommandBuffer(cmd);
+     }
+     if (!m_layers[0] || frame.width != m_layerWidth || frame.height != m_layerHeight) {
+@@ -509,7 +519,9 @@ void Gpu::Draw(const Frame &frame) {
+     const float fragmentUniforms[4] = {static_cast<float>(m_scale), 0, 0, 0};
+     for (const Vdp1Event &event : frame.events) {
+         if (event.kind == Vdp1Event::Kind::Swap) {
+-            std::swap(m_sprites[0], m_sprites[1]);
++            if (!frame.directDisplayDraw) {
++                std::swap(m_sprites[0], m_sprites[1]);
++            }
+             continue;
+         }
+         const bool erase = event.kind == Vdp1Event::Kind::Erase;
+@@ -521,17 +533,18 @@ void Gpu::Draw(const Frame &frame) {
+         if (!event.quadCount) {
+             continue;
+         }
++        SDL_GPUTexture *drawTarget = frame.directDisplayDraw ? m_spritesInterp : m_sprites[erase ? 0 : 1];
+         auto drawBatch = [&](uint32_t firstQuad, uint32_t count, bool needCopy) {
+             if (needCopy) {
+                 SDL_GPUCopyPass *copyPass = SDL_BeginGPUCopyPass(cmd);
+                 SDL_GPUTextureLocation source{}, destination{};
+-                source.texture = m_sprites[1];
++                source.texture = drawTarget;
+                 destination.texture = m_spritesCopy;
+                 SDL_CopyGPUTextureToTexture(copyPass, &source, &destination, m_spriteWidth * m_scale, m_spriteHeight * m_scale, 1, false);
+                 SDL_EndGPUCopyPass(copyPass);
+             }
+             SDL_GPUColorTargetInfo target{};
+-            target.texture = m_sprites[erase ? 0 : 1];
++            target.texture = drawTarget;
+             target.load_op = SDL_GPU_LOADOP_LOAD;
+             target.store_op = SDL_GPU_STOREOP_STORE;
+             SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+@@ -636,9 +649,9 @@ void Gpu::Draw(const Frame &frame) {
+         SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+         SDL_BindGPUGraphicsPipeline(pass, m_composePipeline);
+         const SDL_GPUTextureSamplerBinding samplers[11] = {
+-            {m_sprites[0], m_nearest}, {m_colors, m_nearest},    {m_layers[0], m_nearest},  {m_layers[1], m_nearest},
+-            {m_layers[2], m_nearest},  {m_layers[3], m_nearest}, {m_layers[4], m_nearest},  {m_window, m_nearest},
+-            {m_back, m_nearest},       {m_vram2, m_nearest},     {m_floorLines, m_nearest},
++            {frame.directDisplayDraw ? m_spritesInterp : m_sprites[0], m_nearest}, {m_colors, m_nearest}, {m_layers[0], m_nearest},
++            {m_layers[1], m_nearest}, {m_layers[2], m_nearest}, {m_layers[3], m_nearest}, {m_layers[4], m_nearest},
++            {m_window, m_nearest}, {m_back, m_nearest}, {m_vram2, m_nearest}, {m_floorLines, m_nearest},
+         };
+         SDL_BindGPUFragmentSamplers(pass, 0, samplers, 11);
+         SDL_PushGPUFragmentUniformData(cmd, 0, &uniforms, sizeof(uniforms));
+diff --git a/video/gpu.h b/video/gpu.h
+index eb87d2f..701de99 100644
+--- a/video/gpu.h
++++ b/video/gpu.h
+@@ -137,6 +137,7 @@ private:
+     SDL_GPUSampler *m_nearest = nullptr;
+     SDL_GPUTexture *m_sprites[2] = {}; // the VDP1's two framebuffers: [0] on display, [1] drawn to
+     SDL_GPUTexture *m_spritesCopy = nullptr; // snapshot of m_sprites[1] for RMW (MSB on, shadow, half-transparent)
++    SDL_GPUTexture *m_spritesInterp = nullptr; // scratch target for interpolated presentation frames (never touches m_sprites)
+     SDL_GPUTexture *m_keptSprites[2] = {}; // (run-ahead's copy of them, and the size it is of)
+     uint32_t m_keptWidth = 0, m_keptHeight = 0, m_keptScale = 0;
+     void CopySprites(SDL_GPUTexture *const from[2], SDL_GPUTexture *const to[2]);
+diff --git a/video/layers.cpp b/video/layers.cpp
+index b0709bd..8ab4428 100644
+--- a/video/layers.cpp
++++ b/video/layers.cpp
+@@ -117,6 +117,15 @@ void Renderer::LayersPrepareLine(uint32 y) {
+     m_scroll[2].incH = regs2.bgParams[3].scrollIncH;
+     m_scroll[3].incH = regs2.bgParams[4].scrollIncH;
+ 
++    if (m_interpEnabled && !m_interpScrollOverride && y < 512) {
++        for (uint32 i = 0; i < 4; i++) {
++            const BGParams &bg = regs2.bgParams[i + 1];
++            m_currScroll.fracX[i][y] = m_scroll[i].fracX + bg.scrollAmountH;
++            m_currScroll.fracY[i][y] = m_scroll[i].fracY + bg.scrollAmountV;
++            m_currScroll.incH[i][y] = m_scroll[i].incH;
++        }
++    }
++
+     for (Fetcher &fetcher : m_fetch) {
+         fetcher.lastChar = 0xFFFFFFFF;
+         fetcher.lastCellX = 0xFF;
+@@ -462,12 +471,15 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
+     const Scroll &scroll = m_scroll[index];
+     const std::vector<uint8> &window = m_window[index + 1];
+     Fetcher &fetcher = m_fetch[index];
+-    uint32 fracX = scroll.fracX + bg.scrollAmountH - WideDots() * scroll.incH;
+-    const uint32 y = (scroll.fracY + bg.scrollAmountV + static_cast<uint32>(offsetY)) >> 8;
++    const uint32 incH = m_interpScrollOverride ? m_interpScrollIncH[index] : scroll.incH;
++    const uint32 baseFracX = m_interpScrollOverride ? m_interpScrollFracX[index] : (scroll.fracX + bg.scrollAmountH);
++    const uint32 baseFracY = m_interpScrollOverride ? m_interpScrollFracY[index] : (scroll.fracY + bg.scrollAmountV);
++    uint32 fracX = baseFracX - WideDots() * incH;
++    const uint32 y = (baseFracY + static_cast<uint32>(offsetY)) >> 8;
+ 
+     if (bg.bitmap) {
+         const uint32 dotY = y & (bg.bitmapSizeV - 1);
+-        for (uint32 x = 0; x < width; x++, fracX += scroll.incH) {
++        for (uint32 x = 0; x < width; x++, fracX += incH) {
+             if (window[x] & 1u) {
+                 out.priority[x] = 0;
+                 continue;
+@@ -500,7 +512,7 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
+         uint32 palette = 0;
+         uint8 priority = 0;
+         bool perDot = false;
+-        for (uint32 x = 0; x < width; x++, fracX += scroll.incH) {
++        for (uint32 x = 0; x < width; x++, fracX += incH) {
+             const uint32 sx = fracX >> 8;
+             if ((sx >> 3) != current) {
+                 current = sx >> 3;
+@@ -560,7 +572,7 @@ bool Renderer::NormalLine(uint32 index, sint32 offsetY) {
+         fetcher.current = fetcher.next = ch;
+         return true;
+     }
+-    for (uint32 x = 0; x < width; x++, fracX += scroll.incH) {
++    for (uint32 x = 0; x < width; x++, fracX += incH) {
+         if (window[x] & 1u) {
+             out.priority[x] = 0;
+             continue;
+diff --git a/video/raster.cpp b/video/raster.cpp
+index 1926583..6433398 100644
+--- a/video/raster.cpp
++++ b/video/raster.cpp
+@@ -32,6 +32,9 @@ namespace {
+ } // namespace
+ 
+ uint8 *Renderer::RasterTarget(uint32 index) {
++    if (m_interpFBActive) {
++        return m_interpFB.data();
++    }
+     return m_check ? m_shadowFB[index & 1].data() : m_mem.fb[index & 1];
+ }
+ 
+diff --git a/video/renderer.cpp b/video/renderer.cpp
+index 3cd8e7e..2f7378c 100644
+--- a/video/renderer.cpp
++++ b/video/renderer.cpp
+@@ -5,10 +5,12 @@
+ #include "../runtime/state.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+ #include <cstring>
+ #include <string>
++#include <unordered_map>
+ 
+ namespace satrecomp::video {
+ 
+@@ -21,6 +23,10 @@ void Renderer::Reset(bool hard) {
+     }
+     m_commands.clear();
+     m_lastCommands.clear();
++    m_displayCommands.clear();
++    m_prevDisplayCommands.clear();
++    m_prevFloorLines.clear();
++    m_hasPrevTick = false;
+     std::fill(std::begin(m_raw2), std::end(m_raw2), 0);
+     const bool odd = m_regs2.TVSTAT.ODD;
+     m_regs2 = {};
+@@ -62,6 +68,10 @@ void Renderer::Serialize(Archive &ar) {
+     if (!ar.Saving()) {
+         // (a GPU backend's copy of the VDP1's framebuffers is of before: it starts them empty)
+         m_commands.clear();
++        m_displayCommands.clear();
++        m_prevDisplayCommands.clear();
++        m_prevFloorLines.clear();
++        m_hasPrevTick = false;
+         m_frame.events.clear();
+         m_frame.quads.clear();
+         m_frame.vram.clear();
+@@ -120,6 +130,19 @@ void Renderer::EraseFramebuffer(uint64 cycles) {
+ 
+ void Renderer::SwapFramebuffer() {
+     m_regs1.LatchEraseParameters();
++    if (m_interpEnabled) {
++        m_prevDisplayCommands = std::move(m_displayCommands);
++        m_displayCommands = m_lastCommands;
++        m_displayRegs1 = m_lastRegs1;
++        m_displayRegs1.eraseWriteValueLatch = m_regs1.eraseWriteValueLatch;
++        m_displayRegs1.eraseX1Latch = m_regs1.eraseX1Latch;
++        m_displayRegs1.eraseY1Latch = m_regs1.eraseY1Latch;
++        m_displayRegs1.eraseX3Latch = m_regs1.eraseX3Latch;
++        m_displayRegs1.eraseY3Latch = m_regs1.eraseY3Latch;
++        if (!m_lastVram1.empty()) {
++            m_displayVram1 = m_lastVram1;
++        }
++    }
+     if (m_gpu) {
+         Vdp1Swap();
+     }
+@@ -140,6 +163,10 @@ void Renderer::DrawCommand(uint32 address) {
+     for (uint32 i = 0; i < 16; i++) {
+         cmd.words[i] = Be16(&m_mem.vram1[(address + i * 2) & 0x7FFFE]);
+     }
++    cmd.identity = m_commandIdentityFn ? m_commandIdentityFn(address) : 0;
++    if (cmd.identity == 0 && cmd.words[15] != 0) {
++        cmd.identity = (1ull << 62) | static_cast<uint64_t>(cmd.words[15]);
++    }
+     if (m_gpu) {
+         Vdp1Command(cmd);
+     } else if (m_compose) {
+@@ -196,6 +223,10 @@ void Renderer::EndDrawing() {
+     m_drawing = false;
+     m_drawings++;
+     m_lastCommands.swap(m_commands);
++    if (m_interpEnabled) {
++        m_lastRegs1 = m_regs1;
++        m_lastVram1.assign(m_mem.vram1, m_mem.vram1 + 0x80000);
++    }
+     if (m_gpu) {
+         Vdp1EndDraw();
+     } else if (m_check) {
+@@ -231,6 +262,23 @@ void Renderer::SetResolution(uint32 h, uint32 v, bool exclusive) {
+ 
+ void Renderer::BeginFrame() {
+     m_gpuRegs2 = m_regs2;
++    if (m_interpEnabled) {
++        m_prevScroll = m_currScroll;
++        m_prevRegs2 = m_currRegs2;
++        if (!m_floorLines.empty()) {
++            m_prevFloorLines = m_floorLines;
++        }
++        m_currScroll.width = m_width;
++        m_currScroll.height = m_height;
++        m_currScroll.disp = m_regs2.TVMD.DISP;
++        for (uint32 i = 0; i < 4; i++) {
++            m_currScroll.bgEnabled[i] = m_regs2.layerEnabled[i + 2];
++            const BGParams &bg = m_regs2.bgParams[i + 1];
++            m_currScroll.periodX[i] = bg.bitmap ? (bg.bitmapSizeH << 8) : ((1024u << bg.pageShiftH) << 8);
++            m_currScroll.periodY[i] = bg.bitmap ? (bg.bitmapSizeV << 8) : ((1024u << bg.pageShiftV) << 8);
++        }
++        m_hasPrevTick = (m_frames > 0);
++    }
+     LayersBeginFrame();
+ }
+ 
+@@ -291,7 +339,7 @@ bool Renderer::SpriteLine(uint32 y) {
+     const bool halfWidth = !regs1.hdtvEnable && regs1.pixel8Bits && (regs2.TVMD.HRESOn & 0b110) == 0b000;
+     const uint32 outputShift = doubleWidth || exclusive ? 1 : 0;
+     const uint32 readShift = halfWidth ? 1 : 0;
+-    const uint8 *fb = m_mem.fb[m_displayFB];
++    const uint8 *fb = m_interpFBActive ? m_interpFB.data() : m_mem.fb[m_displayFB];
+     const std::vector<uint8> &window = m_spriteWindow;
+     const SpriteFormat format = kSpriteFormats[params.type & 15];
+     const uint32 colorMode = regs2.vramControl.colorRAMMode;
+@@ -577,6 +625,9 @@ void Renderer::EndFrame() {
+     if (!m_compose) {
+         return;
+     }
++    if (m_interpEnabled) {
++        m_currRegs2 = m_gpu ? m_gpuRegs2 : m_regs2;
++    }
+     if (m_gpu) {
+         m_frames++;
+         GpuEndFrame();
+@@ -891,7 +942,7 @@ void Renderer::GpuEndFrame() {
+ 
+ // A GPU backend's VDP1 framebuffer (the one on display, at the original resolution) against the reference's
+ void Renderer::CompareSprites(const uint16_t *words, uint32_t width, uint32_t height) {
+-    const uint8 *fb = m_mem.fb[m_displayFB];
++    const uint8 *fb = m_interpFBActive ? m_interpFB.data() : m_mem.fb[m_displayFB];
+     const uint32 pitch = m_regs1.fbSizeH;
+     static const char *dump = getenv("SATRECOMP_GPU_DUMP"); // FRAME:PREFIX: both framebuffers of that frame, as raw 16-bit
+     const bool dumping = dump && static_cast<uint64_t>(atoll(dump)) == m_frames && strchr(dump, ':');
+@@ -936,4 +987,357 @@ void Renderer::CompareSprites(const uint16_t *words, uint32_t width, uint32_t he
+     }
+ }
+ 
++namespace {
++    constexpr int kMaxSpriteInterpDelta = 48;
++    constexpr int32_t kMaxScrollCutDeltaFp = 64 << 8;
++
++    int SignExtend13(uint16_t word) {
++        return bit::sign_extend<13>(word);
++    }
++
++    uint16_t PackCoord13(int v) {
++        return static_cast<uint16_t>(v & 0x1FFF);
++    }
++
++    int32_t WrapDeltaFp(uint32_t prev, uint32_t curr, uint32_t period) {
++        if (period == 0 || (period & (period - 1)) != 0) {
++            return static_cast<int32_t>(curr) - static_cast<int32_t>(prev);
++        }
++        const uint32_t mask = period - 1;
++        int32_t diff = static_cast<int32_t>((curr - prev) & mask);
++        if (diff >= static_cast<int32_t>(period >> 1)) {
++            diff -= static_cast<int32_t>(period);
++        }
++        return diff;
++    }
++
++    uint32_t InterpolateWrapFp(uint32_t prev, uint32_t curr, uint32_t period, float alpha, bool snap) {
++        if (snap || alpha >= 0.999f) {
++            return curr;
++        }
++        const int32_t diff = WrapDeltaFp(prev, curr, period);
++        if (std::abs(diff) > kMaxScrollCutDeltaFp) {
++            return curr;
++        }
++        const int32_t step = static_cast<int32_t>(std::lround(static_cast<double>(diff) * static_cast<double>(alpha)));
++        const uint32_t out = static_cast<uint32_t>(static_cast<int32_t>(prev) + step);
++        return (period != 0 && (period & (period - 1)) == 0) ? (out & (period - 1)) : out;
++    }
++} // namespace
++
++void Renderer::BuildInterpolatedCommands(float alpha, bool snapAll, std::vector<Command> &outCommands, InterpStats &stats) const {
++    stats = {};
++    stats.snappedFrame = snapAll;
++    outCommands = m_displayCommands;
++    if (snapAll || alpha >= 0.999f || m_prevDisplayCommands.empty()) {
++        stats.snappedSprites = static_cast<uint32_t>(outCommands.size());
++        return;
++    }
++
++    struct PrevEntry {
++        const Command *cmd;
++        int localX, localY;
++    };
++    std::unordered_map<uint64_t, PrevEntry> prevById;
++    prevById.reserve(m_prevDisplayCommands.size() * 2 + 1);
++    int prevLx = 0, prevLy = 0;
++    for (const Command &cmd : m_prevDisplayCommands) {
++        const uint32_t type = cmd.words[0] & 0x0Fu;
++        if (type == 10) {
++            prevLx = SignExtend13(cmd.words[6]);
++            prevLy = SignExtend13(cmd.words[7]);
++            continue;
++        }
++        if (type <= 7 && cmd.identity != 0) {
++            prevById.emplace(cmd.identity, PrevEntry{&cmd, prevLx, prevLy});
++        }
++    }
++
++    int currLx = 0, currLy = 0;
++    for (Command &curr : outCommands) {
++        const uint32_t type = curr.words[0] & 0x0Fu;
++        if (type == 10) {
++            currLx = SignExtend13(curr.words[6]);
++            currLy = SignExtend13(curr.words[7]);
++            continue;
++        }
++        if (type > 7) {
++            continue;
++        }
++        if (curr.identity == 0) {
++            stats.snappedSprites++;
++            continue;
++        }
++        const auto it = prevById.find(curr.identity);
++        if (it == prevById.end()) {
++            stats.snappedSprites++;
++            continue;
++        }
++        const Command &prev = *it->second.cmd;
++        const int pLx = it->second.localX, pLy = it->second.localY;
++        if ((prev.words[0] & 0x0Fu) != type) {
++            stats.snappedSprites++;
++            continue;
++        }
++        // Never interpolate across animation frame or sprite dimension changes; snap instead.
++        if (type < 4 && (curr.words[4] != prev.words[4] || curr.words[5] != prev.words[5])) {
++            stats.snappedSprites++;
++            continue;
++        }
++
++        auto lerpCoord = [&](int pVal, int cVal, int &maxDelta) -> int {
++            const int d = cVal - pVal;
++            maxDelta = std::max(maxDelta, std::abs(d));
++            return pVal + static_cast<int>(std::lround(static_cast<double>(d) * static_cast<double>(alpha)));
++        };
++
++        int maxDelta = 0;
++        uint16_t newWords[8];
++        for (int i = 0; i < 8; i++) {
++            newWords[i] = curr.words[6 + i];
++        }
++
++        if (type == 0) {
++            const int ix = lerpCoord(SignExtend13(prev.words[6]) + pLx, SignExtend13(curr.words[6]) + currLx, maxDelta) - currLx;
++            const int iy = lerpCoord(SignExtend13(prev.words[7]) + pLy, SignExtend13(curr.words[7]) + currLy, maxDelta) - currLy;
++            newWords[0] = PackCoord13(ix);
++            newWords[1] = PackCoord13(iy);
++        } else if (type == 1) {
++            const uint32_t zoomH = (curr.words[0] >> 8) & 3u, zoomV = (curr.words[0] >> 10) & 3u;
++            if (((prev.words[0] >> 8) & 3u) != zoomH || ((prev.words[0] >> 10) & 3u) != zoomV) {
++                stats.snappedSprites++;
++                continue;
++            }
++            const int ixa = lerpCoord(SignExtend13(prev.words[6]) + pLx, SignExtend13(curr.words[6]) + currLx, maxDelta) - currLx;
++            const int iya = lerpCoord(SignExtend13(prev.words[7]) + pLy, SignExtend13(curr.words[7]) + currLy, maxDelta) - currLy;
++            newWords[0] = PackCoord13(ixa);
++            newWords[1] = PackCoord13(iya);
++            if (zoomH == 0) {
++                const int ixc = lerpCoord(SignExtend13(prev.words[10]) + pLx, SignExtend13(curr.words[10]) + currLx, maxDelta) - currLx;
++                newWords[4] = PackCoord13(ixc);
++            } else {
++                const int isw = lerpCoord(SignExtend13(prev.words[8]), SignExtend13(curr.words[8]), maxDelta);
++                newWords[2] = PackCoord13(isw);
++            }
++            if (zoomV == 0) {
++                const int iyc = lerpCoord(SignExtend13(prev.words[11]) + pLy, SignExtend13(curr.words[11]) + currLy, maxDelta) - currLy;
++                newWords[5] = PackCoord13(iyc);
++            } else {
++                const int ish = lerpCoord(SignExtend13(prev.words[9]), SignExtend13(curr.words[9]), maxDelta);
++                newWords[3] = PackCoord13(ish);
++            }
++        } else if (type == 6) {
++            for (int v = 0; v < 2; v++) {
++                const int ix = lerpCoord(SignExtend13(prev.words[6 + v * 2]) + pLx, SignExtend13(curr.words[6 + v * 2]) + currLx, maxDelta) - currLx;
++                const int iy = lerpCoord(SignExtend13(prev.words[7 + v * 2]) + pLy, SignExtend13(curr.words[7 + v * 2]) + currLy, maxDelta) - currLy;
++                newWords[v * 2] = PackCoord13(ix);
++                newWords[v * 2 + 1] = PackCoord13(iy);
++            }
++        } else {
++            for (int v = 0; v < 4; v++) {
++                const int ix = lerpCoord(SignExtend13(prev.words[6 + v * 2]) + pLx, SignExtend13(curr.words[6 + v * 2]) + currLx, maxDelta) - currLx;
++                const int iy = lerpCoord(SignExtend13(prev.words[7 + v * 2]) + pLy, SignExtend13(curr.words[7 + v * 2]) + currLy, maxDelta) - currLy;
++                newWords[v * 2] = PackCoord13(ix);
++                newWords[v * 2 + 1] = PackCoord13(iy);
++            }
++        }
++
++        if (maxDelta > kMaxSpriteInterpDelta) {
++            stats.snappedSprites++;
++            continue;
++        }
++        for (int i = 0; i < 8; i++) {
++            curr.words[6 + i] = newWords[i];
++        }
++        stats.matchedSprites++;
++    }
++}
++
++bool Renderer::RenderInterpolated(float alpha, bool snapAll) {
++    if (!m_compose || !m_interpEnabled || m_width == 0 || m_height == 0) {
++        return false;
++    }
++    alpha = std::clamp(alpha, 0.0f, 1.0f);
++    bool snap = snapAll || !m_hasPrevTick || alpha >= 0.999f ||
++                m_prevScroll.width != m_currScroll.width || m_prevScroll.height != m_currScroll.height ||
++                m_prevScroll.disp != m_currScroll.disp;
++
++    if (!snap) {
++        const uint32 midY = std::min<uint32>(m_height / 2, 511u);
++        for (uint32 i = 0; i < 4; i++) {
++            if (m_currScroll.bgEnabled[i] && m_prevScroll.bgEnabled[i] &&
++                m_currScroll.periodX[i] == m_prevScroll.periodX[i] && m_currScroll.periodY[i] == m_prevScroll.periodY[i]) {
++                const int32_t dx = WrapDeltaFp(m_prevScroll.fracX[i][midY], m_currScroll.fracX[i][midY], m_currScroll.periodX[i]);
++                const int32_t dy = WrapDeltaFp(m_prevScroll.fracY[i][midY], m_currScroll.fracY[i][midY], m_currScroll.periodY[i]);
++                if (std::abs(dx) > kMaxScrollCutDeltaFp || std::abs(dy) > kMaxScrollCutDeltaFp) {
++                    snap = true;
++                    break;
++                }
++            }
++        }
++    }
++
++    std::vector<Command> interpCommands;
++    BuildInterpolatedCommands(alpha, snap, interpCommands, m_lastInterpStats);
++
++    // Save all simulation-facing renderer state so presentation never feeds back into simulation.
++    const Vdp1Context savedCtx = m_ctx;
++    const Vdp1Regs savedRegs1 = m_regs1;
++    const Vdp2Regs savedRegs2 = m_regs2;
++    const Vdp2Regs savedGpuRegs2 = m_gpuRegs2;
++    uint8 *const savedVram1 = m_mem.vram1;
++    const Scroll savedScroll[4] = {m_scroll[0], m_scroll[1], m_scroll[2], m_scroll[3]};
++    const uint64_t savedLines = m_lines;
++    const uint64_t savedFrames = m_frames;
++    uint64_t savedLayerLines[6];
++    std::copy_n(m_layerLines, 6, savedLayerLines);
++    uint64_t savedApprox[7];
++    std::copy_n(m_approximateLines, 7, savedApprox);
++
++    m_regs1 = m_displayRegs1;
++    m_regs2 = m_currRegs2;
++    if (!m_displayVram1.empty()) {
++        m_mem.vram1 = m_displayVram1.data();
++    }
++
++    auto setInterpScrollLine = [&](uint32 y) {
++        const uint32 sy = std::min<uint32>(y, 511u);
++        for (uint32 i = 0; i < 4; i++) {
++            const bool canInterpLayer = !snap && m_currScroll.bgEnabled[i] && m_prevScroll.bgEnabled[i] &&
++                                        m_currScroll.periodX[i] == m_prevScroll.periodX[i] &&
++                                        m_currScroll.periodY[i] == m_prevScroll.periodY[i];
++            if (canInterpLayer) {
++                m_interpScrollFracX[i] = InterpolateWrapFp(m_prevScroll.fracX[i][sy], m_currScroll.fracX[i][sy], m_currScroll.periodX[i], alpha, false);
++                m_interpScrollFracY[i] = InterpolateWrapFp(m_prevScroll.fracY[i][sy], m_currScroll.fracY[i][sy], m_currScroll.periodY[i], alpha, false);
++                const int32_t dInc = static_cast<int32_t>(m_currScroll.incH[i][sy]) - static_cast<int32_t>(m_prevScroll.incH[i][sy]);
++                m_interpScrollIncH[i] = std::abs(dInc) > 0x80
++                                            ? m_currScroll.incH[i][sy]
++                                            : static_cast<uint32>(static_cast<int32_t>(m_prevScroll.incH[i][sy]) +
++                                                                  static_cast<int32_t>(std::lround(static_cast<double>(dInc) * static_cast<double>(alpha))));
++            } else {
++                m_interpScrollFracX[i] = m_currScroll.fracX[i][sy];
++                m_interpScrollFracY[i] = m_currScroll.fracY[i][sy];
++                m_interpScrollIncH[i] = m_currScroll.incH[i][sy];
++            }
++        }
++    };
++    if (!snap) {
++        for (uint32 i = 0; i < 4; i++) {
++            if (m_currScroll.bgEnabled[i] && m_prevScroll.bgEnabled[i]) {
++                m_lastInterpStats.interpolatedScrollLayers++;
++            }
++        }
++    }
++
++    if (!m_gpu) {
++        if (m_interpFB.size() != 0x40000) {
++            m_interpFB.assign(0x40000, 0);
++        }
++        const size_t pixels = static_cast<size_t>(m_width) * m_height;
++        if (m_interpFramebuffer.size() < pixels) {
++            m_interpFramebuffer.resize(pixels, 0xFF000000u);
++        }
++        m_interpFBActive = true;
++        RasterErase(0);
++        m_ctx = {};
++        for (const Command &cmd : interpCommands) {
++            RasterCommand(cmd);
++        }
++        m_framebuffer.swap(m_interpFramebuffer);
++        m_interpScrollOverride = true;
++        LayersBeginFrame();
++        for (uint32 y = 0; y < m_height; y++) {
++            setInterpScrollLine(y);
++            LayersBeforeLine();
++            LayersPrepareLine(y);
++            ComposeLine(y);
++            LayersFinishLine();
++        }
++        m_interpScrollOverride = false;
++        m_interpFBActive = false;
++        m_framebuffer.swap(m_interpFramebuffer);
++        for (size_t i = 0; i < pixels; i++) {
++            m_interpFramebuffer[i] |= 0xFF000000u;
++        }
++    } else {
++        Frame savedFrame = std::move(m_frame);
++        m_frame = {};
++        m_frame.directDisplayDraw = true;
++        Vdp1Erase();
++        Vdp1BeginDraw();
++        m_ctx = {};
++        for (const Command &cmd : interpCommands) {
++            Vdp1Command(cmd);
++        }
++        Vdp1EndDraw();
++
++        const size_t pixels = static_cast<size_t>(LineWidth()) * m_height;
++        for (uint32 i = 0; i < 5; i++) {
++            if (m_interpLayerImage[i].size() != pixels) {
++                m_interpLayerImage[i].assign(pixels, 0);
++            }
++            m_layerImage[i].swap(m_interpLayerImage[i]);
++        }
++        m_interpFloorLines.resize(512 * 8, 0.0f);
++        m_floorLines.swap(m_interpFloorLines);
++        m_interpScrollOverride = true;
++        LayersBeginFrame();
++        for (uint32 y = 0; y < m_height; y++) {
++            setInterpScrollLine(y);
++            LayersBeforeLine();
++            LayersPrepareLine(y);
++            GpuLine(y);
++            LayersFinishLine();
++        }
++        m_interpScrollOverride = false;
++        if (!snap && m_prevFloorLines.size() == m_floorLines.size()) {
++            const uint32 lines = std::min<uint32>(m_height, 512u);
++            for (uint32 y = 0; y < lines; y++) {
++                float *cur = &m_floorLines[y * 8];
++                const float *prv = &m_prevFloorLines[y * 8];
++                if (cur[4] == 1.0f && prv[4] == 1.0f) {
++                    float maxD = 0.0f;
++                    for (int k = 0; k < 4; k++) {
++                        maxD = std::max(maxD, std::fabs(cur[k] - prv[k]));
++                    }
++                    if (maxD <= 64.0f) {
++                        for (int k = 0; k < 4; k++) {
++                            cur[k] = prv[k] + (cur[k] - prv[k]) * alpha;
++                        }
++                    }
++                }
++            }
++        }
++        m_gpuRegs2 = m_currRegs2;
++        auto savedCb = std::move(m_onGpuFrame);
++        m_onGpuFrame = m_onInterpGpuFrame ? m_onInterpGpuFrame : savedCb;
++        GpuEndFrame();
++        m_onGpuFrame = std::move(savedCb);
++        for (uint32 i = 0; i < 5; i++) {
++            m_layerImage[i].swap(m_interpLayerImage[i]);
++        }
++        m_floorLines.swap(m_interpFloorLines);
++        m_frame = std::move(savedFrame);
++    }
++
++    // Restore all simulation state before invoking callbacks.
++    m_ctx = savedCtx;
++    m_regs1 = savedRegs1;
++    m_regs2 = savedRegs2;
++    m_gpuRegs2 = savedGpuRegs2;
++    m_mem.vram1 = savedVram1;
++    for (uint32 i = 0; i < 4; i++) {
++        m_scroll[i] = savedScroll[i];
++    }
++    m_lines = savedLines;
++    m_frames = savedFrames;
++    std::copy_n(savedLayerLines, 6, m_layerLines);
++    std::copy_n(savedApprox, 7, m_approximateLines);
++
++    if (!m_gpu && m_onInterpFrame) {
++        m_onInterpFrame(m_interpFramebuffer.data(), m_width, m_height);
++    }
++    return true;
++}
++
+ } // namespace satrecomp::video
+diff --git a/video/renderer.h b/video/renderer.h
+index 9efca90..67e9970 100644
+--- a/video/renderer.h
++++ b/video/renderer.h
+@@ -47,8 +47,16 @@ struct Reference {
+ 
+ // One VDP1 drawing command as the game wrote it (the 16 words of its table entry) 
+ struct Command {
+-    uint32_t address;
+-    uint16_t words[16]; // CMDCTRL, CMDLINK, CMDPMOD, CMDCOLR, CMDSRCA, CMDSIZE, XA, YA, ... XD, YD, CMDGRDA, -
++    uint32_t address = 0;
++    uint16_t words[16] = {}; // CMDCTRL, CMDLINK, CMDPMOD, CMDCOLR, CMDSRCA, CMDSIZE, XA, YA, ... XD, YD, CMDGRDA, -
++    uint64_t identity = 0;   // Stable object-slot/part identity for frame interpolation (0 if untracked)
++};
++
++struct InterpStats {
++    uint32_t matchedSprites = 0;
++    uint32_t snappedSprites = 0;
++    uint32_t interpolatedScrollLayers = 0;
++    bool snappedFrame = false;
+ };
+ 
+ class Renderer final {
+@@ -69,6 +77,24 @@ public:
+     void SetGpuFrameCallback(std::function<void(const Frame &)> onGpuFrame) {
+         m_onGpuFrame = std::move(onGpuFrame);
+     }
++    void SetCommandIdentityCallback(std::function<uint64_t(uint32_t)> fn) {
++        m_commandIdentityFn = std::move(fn);
++    }
++    void SetInterpEnabled(bool on) {
++        m_interpEnabled = on;
++    }
++    void SetInterpFrameCallback(FrameCallback onInterpFrame) {
++        m_onInterpFrame = std::move(onInterpFrame);
++    }
++    void SetInterpGpuFrameCallback(std::function<void(const Frame &)> onInterpGpuFrame) {
++        m_onInterpGpuFrame = std::move(onInterpGpuFrame);
++    }
++    // Presentation-only interpolated render at fraction `alpha` in [0, 1] between tick T-1 and tick T.
++    // Never mutates simulation memory, registers, framebuffers, or frame counters.
++    bool RenderInterpolated(float alpha, bool snapAll = false);
++    const InterpStats &LastInterpStats() const {
++        return m_lastInterpStats;
++    }
+     // For tests of a GPU backend: the reference rasterises the VDP1's commands as well, and the backend's
+     // framebuffer (at the original resolution) is compared with its; reported at exit
+     void SetBothFields(bool on) {
+@@ -344,6 +370,35 @@ private:
+     // Comparison with the reference
+     uint64_t m_frames = 0, m_framesDifferent = 0, m_pixelsDifferent = 0;
+     uint64_t m_lines = 0, m_linesLeftToReference = 0;
++
++    // --- decoupled presentation & interpolation state (never serialized or fed back into simulation) ---
++    struct ScrollSnapshot {
++        uint32 width = 0, height = 0;
++        bool disp = false;
++        bool bgEnabled[4] = {};
++        uint32 periodX[4] = {}, periodY[4] = {};
++        uint32 fracX[4][512] = {}, fracY[4][512] = {}, incH[4][512] = {};
++    };
++    std::function<uint64_t(uint32_t)> m_commandIdentityFn;
++    FrameCallback m_onInterpFrame;
++    std::function<void(const Frame &)> m_onInterpGpuFrame;
++    bool m_interpEnabled = false;
++    bool m_hasPrevTick = false;
++    bool m_interpFBActive = false;
++    bool m_interpScrollOverride = false;
++    uint32 m_interpScrollFracX[4] = {}, m_interpScrollFracY[4] = {}, m_interpScrollIncH[4] = {};
++    std::vector<Command> m_displayCommands, m_prevDisplayCommands;
++    std::vector<uint8> m_lastVram1, m_displayVram1;
++    Vdp1Regs m_lastRegs1{}, m_displayRegs1{};
++    ScrollSnapshot m_currScroll{}, m_prevScroll{};
++    std::vector<float> m_prevFloorLines;
++    Vdp2Regs m_prevRegs2{}, m_currRegs2{};
++    std::vector<uint8> m_interpFB;
++    std::vector<uint32> m_interpFramebuffer;
++    std::vector<uint32> m_interpLayerImage[5];
++    std::vector<float> m_interpFloorLines;
++    InterpStats m_lastInterpStats{};
++    void BuildInterpolatedCommands(float alpha, bool snapAll, std::vector<Command> &outCommands, InterpStats &stats) const;
+ };
+ 
+ } // namespace satrecomp::video

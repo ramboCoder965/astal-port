@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Synthetic VDP1/VDP2 video unit tests (Software vs GPU). No disc, BIOS, game bytes, or audio device.
+#include "../third_party/eval/satrecomp/port/frame_pacer.h"
 #include "../third_party/eval/satrecomp/video/gpu.h"
 #include "../third_party/eval/satrecomp/video/renderer.h"
 
@@ -463,6 +464,252 @@ void testActiveDisplayRegLatch(DualRunner &runner) {
     require(px.r == 96, "Expected active-display COAR (+16 -> 80+16=96), got VBLANK value");
 }
 
+// 6. Milestone 4: VDP1 sprite interpolation by stable identity (independent of list order),
+//    snapping on spawn, death, animation-frame change, and teleport (>48 px), with zero simulation feedback.
+void testInterpStableIdentityAndSnap(DualRunner &runner) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(31, 0, 0));   // sprite A: red
+    fix.setCram(2, bgr555(0, 31, 0));   // sprite B: green
+    fix.setCram(3, bgr555(0, 0, 31));   // sprite C (anim/spawn/teleport): blue
+    std::fill(fix.vram1.begin() + 0x10000, fix.vram1.begin() + 0x10020, 0x11u); // 8x8 idx 1
+    std::fill(fix.vram1.begin() + 0x10100, fix.vram1.begin() + 0x10120, 0x22u); // 8x8 idx 2
+    std::fill(fix.vram1.begin() + 0x10200, fix.vram1.begin() + 0x10220, 0x33u); // 8x8 idx 3
+
+    auto runBackend = [&](bool useGpu) {
+        VideoFixture f;
+        f.vram1 = fix.vram1;
+        f.cram = fix.cram;
+        Renderer r(f.mem);
+        std::unique_ptr<Gpu> gpu;
+        std::vector<uint32_t> tickOut, interpOut;
+        if (useGpu) {
+            gpu = std::make_unique<Gpu>();
+            require(gpu->Init(runner.device), "Gpu::Init failed in testInterpStableIdentityAndSnap");
+            gpu->SetScale(1);
+            gpu->SetOutputSize(kWidth, kHeight);
+            r.SetMode(Renderer::Mode::Gpu, nullptr);
+            r.SetGpuFrameCallback([&](const satrecomp::video::Frame &frame) {
+                gpu->Draw(frame);
+                gpu->Read(tickOut);
+            });
+            r.SetInterpGpuFrameCallback([&](const satrecomp::video::Frame &frame) {
+                gpu->Draw(frame);
+                gpu->Read(interpOut);
+            });
+        } else {
+            r.SetMode(Renderer::Mode::Software, [&](uint32_t *px, uint32_t w, uint32_t h) {
+                tickOut.assign(px, px + static_cast<size_t>(w) * h);
+            });
+            r.SetInterpFrameCallback([&](uint32_t *px, uint32_t w, uint32_t h) {
+                interpOut.assign(px, px + static_cast<size_t>(w) * h);
+            });
+        }
+        r.SetInterpEnabled(true);
+        r.Reset(true);
+        r.SetResolution(kWidth, kHeight, false);
+        r.WriteVdp1Reg(0x00, 0x0000);
+        r.WriteVdp1Reg(0x06, 0x0000);
+        r.WriteVdp1Reg(0x08, 0x0000);
+        r.WriteVdp1Reg(0x0A, ((kWidth / 8) << 9) | (kHeight - 1));
+        r.WriteVdp2Reg(0x00, 0x8000);
+        r.WriteVdp2Reg(0x0E, 0x0000);
+        r.WriteVdp2Reg(0xF0, 0x0505);
+        r.LatchDisplayMode();
+
+        auto stepTick = [&](int cmdCount) {
+            r.EraseFramebuffer(0);
+            r.SwapFramebuffer();
+            r.BeginDrawing();
+            for (int i = 0; i < cmdCount; i++) {
+                r.DrawCommand(static_cast<uint32_t>(i) * 0x20u);
+            }
+            r.EndDrawing();
+            r.BeginFrame();
+            for (uint32_t y = 0; y < kHeight; y++) {
+                r.RenderLine(y);
+            }
+            r.EndFrame();
+        };
+
+        const uint16_t sysClip[16] = {0x0009, 0, 0, 0, 0, 0, 0, 0, 0, 0, 319, 223};
+        // Tick 1:
+        //   id=1 (red)   at (20, 40)
+        //   id=2 (green) at (120, 40)
+        //   id=3 (blue)  at (20, 100) [will die on tick 2 -> must not ghost]
+        //   id=4 (blue)  at (100, 100) [will teleport +80 px -> must snap]
+        //   id=5 (red)   at (200, 100) [will change animation CMDSRCA -> must snap]
+        const uint16_t t1_s1[16] = {0x0000, 0, 0x0080, 0x0000, 0x10000 / 8, (1u << 8) | 8u, 20, 40, 0, 0, 0, 0, 0, 0, 0, 1};
+        const uint16_t t1_s2[16] = {0x0000, 0, 0x0080, 0x0000, 0x10100 / 8, (1u << 8) | 8u, 120, 40, 0, 0, 0, 0, 0, 0, 0, 2};
+        const uint16_t t1_s3[16] = {0x0000, 0, 0x0080, 0x0000, 0x10200 / 8, (1u << 8) | 8u, 20, 100, 0, 0, 0, 0, 0, 0, 0, 3};
+        const uint16_t t1_s4[16] = {0x0000, 0, 0x0080, 0x0000, 0x10200 / 8, (1u << 8) | 8u, 100, 100, 0, 0, 0, 0, 0, 0, 0, 4};
+        const uint16_t t1_s5[16] = {0x0000, 0, 0x0080, 0x0000, 0x10000 / 8, (1u << 8) | 8u, 200, 100, 0, 0, 0, 0, 0, 0, 0, 5};
+        f.writeVdp1Cmd(0, sysClip);
+        f.writeVdp1Cmd(1, t1_s1);
+        f.writeVdp1Cmd(2, t1_s2);
+        f.writeVdp1Cmd(3, t1_s3);
+        f.writeVdp1Cmd(4, t1_s4);
+        f.writeVdp1Cmd(5, t1_s5);
+        f.writeEndCmd(6);
+        stepTick(6); // draws tick 1 into backbuffer
+        stepTick(6); // swaps tick 1 onto display!
+
+        // Tick 2: SWAP list order of id=1 and id=2!
+        //   id=2 (green) moves 120->140 (midpoint 130)
+        //   id=1 (red)   moves 20->40   (midpoint 30)
+        //   id=3 died (removed)
+        //   id=4 teleports 100->180 (+80 > 48 -> snap to 180)
+        //   id=5 changes animation 0x10000 -> 0x10200 and moves 200->220 (-> snap to 220)
+        //   id=6 spawns at (60, 160) (-> snap to 60)
+        const uint16_t t2_s2[16] = {0x0000, 0, 0x0080, 0x0000, 0x10100 / 8, (1u << 8) | 8u, 140, 40, 0, 0, 0, 0, 0, 0, 0, 2};
+        const uint16_t t2_s1[16] = {0x0000, 0, 0x0080, 0x0000, 0x10000 / 8, (1u << 8) | 8u, 40, 40, 0, 0, 0, 0, 0, 0, 0, 1};
+        const uint16_t t2_s4[16] = {0x0000, 0, 0x0080, 0x0000, 0x10200 / 8, (1u << 8) | 8u, 180, 100, 0, 0, 0, 0, 0, 0, 0, 4};
+        const uint16_t t2_s5[16] = {0x0000, 0, 0x0080, 0x0000, 0x10200 / 8, (1u << 8) | 8u, 220, 100, 0, 0, 0, 0, 0, 0, 0, 5};
+        const uint16_t t2_s6[16] = {0x0000, 0, 0x0080, 0x0000, 0x10200 / 8, (1u << 8) | 8u, 60, 160, 0, 0, 0, 0, 0, 0, 0, 6};
+        f.writeVdp1Cmd(0, sysClip);
+        f.writeVdp1Cmd(1, t2_s2);
+        f.writeVdp1Cmd(2, t2_s1);
+        f.writeVdp1Cmd(3, t2_s4);
+        f.writeVdp1Cmd(4, t2_s5);
+        f.writeVdp1Cmd(5, t2_s6);
+        f.writeEndCmd(6);
+        stepTick(6); // draws tick 2 into backbuffer
+        stepTick(6); // swaps tick 2 onto display!
+
+        const std::vector<uint32_t> canonicalTick2 = tickOut;
+        require(r.RenderInterpolated(0.5f, false), "RenderInterpolated(0.5f) failed");
+        require(r.LastInterpStats().matchedSprites == 2, "Expected exactly 2 matched sprites (id=1 and id=2)");
+
+        // id=1 (red) at midpoint x=30, y=40 (not at 20 or 40)
+        require(unpackPixel(interpOut[44u * kWidth + 34u]).r == 248, "id=1 did not interpolate to midpoint x=30");
+        require(unpackPixel(interpOut[44u * kWidth + 22u]).r == 0, "id=1 left ghost at prev x=20");
+        // id=2 (green) at midpoint x=130, y=40
+        require(unpackPixel(interpOut[44u * kWidth + 134u]).g == 248, "id=2 did not interpolate to midpoint x=130");
+        // id=3 (dead) must not appear anywhere at (20, 100)
+        require(unpackPixel(interpOut[104u * kWidth + 24u]).b == 0, "Dead sprite id=3 ghosted");
+        // id=4 (teleported 100->180) must snap to 180 (not midpoint 140)
+        require(unpackPixel(interpOut[104u * kWidth + 184u]).b == 248, "Teleported sprite id=4 did not snap to 180");
+        require(unpackPixel(interpOut[104u * kWidth + 144u]).b == 0, "Teleported sprite id=4 erroneously interpolated to 140");
+        // id=5 (animation change) must snap to 220 (not midpoint 210)
+        require(unpackPixel(interpOut[104u * kWidth + 224u]).b == 248, "Anim-changed sprite id=5 did not snap to 220");
+        require(unpackPixel(interpOut[104u * kWidth + 214u]).b == 0, "Anim-changed sprite id=5 erroneously interpolated to 210");
+        // id=6 (spawned) must snap to 60
+        require(unpackPixel(interpOut[164u * kWidth + 64u]).b == 248, "Spawned sprite id=6 missing at 60");
+
+        // Verify zero simulation feedback: another tick with same state must still match canonicalTick2 exactly
+        stepTick(6);
+        checkMaxDelta(canonicalTick2, tickOut, 0, "RenderInterpolated corrupted canonical simulation output");
+        if (gpu) {
+            gpu->Shutdown();
+        }
+    };
+
+    runBackend(false);
+    if (runner.gpuReady) {
+        runBackend(true);
+    }
+}
+
+// 7. Milestone 4: Wrap-aware VDP2 scroll interpolation and camera-cut snap
+void testInterpScrollWrapAndCut(DualRunner &) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(0, 0, 0));    // background black
+    fix.setCram(2, bgr555(31, 31, 0));  // yellow vertical marker at x=0..15 in 512x256 bitmap
+    for (uint32_t y = 0; y < 256; y++) {
+        for (uint32_t x = 0; x < 512; x++) {
+            fix.vram2[y * 512u + x] = (x < 16) ? 2u : 1u;
+        }
+    }
+
+    Renderer r(fix.mem);
+    std::vector<uint32_t> tickOut, interpOut;
+    r.SetMode(Renderer::Mode::Software, [&](uint32_t *px, uint32_t w, uint32_t h) {
+        tickOut.assign(px, px + static_cast<size_t>(w) * h);
+    });
+    r.SetInterpFrameCallback([&](uint32_t *px, uint32_t w, uint32_t h) {
+        interpOut.assign(px, px + static_cast<size_t>(w) * h);
+    });
+    r.SetInterpEnabled(true);
+    r.Reset(true);
+    r.SetResolution(kWidth, kHeight, false);
+    setupNbg0Bitmap(r, 0x0000, 0x0000);
+    r.LatchDisplayMode();
+
+    auto renderAtScrollX = [&](uint16_t scrollX) {
+        r.WriteVdp2Reg(0x70, scrollX); // SCXIN0
+        r.BeginFrame();
+        for (uint32_t y = 0; y < kHeight; y++) {
+            r.RenderLine(y);
+        }
+        r.EndFrame();
+    };
+
+    // Wrap across 512-dot bitmap boundary: 508 -> 4 (+8 px wrapped). Midpoint must be scrollX = 0!
+    renderAtScrollX(508);
+    renderAtScrollX(4);
+    require(r.RenderInterpolated(0.5f, false), "Scroll wrap RenderInterpolated failed");
+    // At scrollX=0, yellow marker (bitmap x=0..15) is at screen x=0..15 (and screen x=16 is black).
+    require(unpackPixel(interpOut[10u * kWidth + 0u]).r == 248 && unpackPixel(interpOut[10u * kWidth + 15u]).r == 248,
+            "Wrap-aware scroll did not land at scrollX=0");
+    require(unpackPixel(interpOut[10u * kWidth + 16u]).r == 0,
+            "Wrap-aware scroll leaked past x=15");
+
+    // Camera cut (> 64 px): 4 -> 200. Midpoint must snap to 200 (not 102)!
+    renderAtScrollX(200);
+    require(r.RenderInterpolated(0.5f, false), "Camera cut RenderInterpolated failed");
+    require(r.LastInterpStats().snappedFrame, "Camera cut (>64 px) did not snap frame");
+    // At scrollX=200, screen x=312..319 wraps to bitmap x=0..7 (yellow), while screen x=0 is bitmap x=200 (black).
+    require(unpackPixel(interpOut[10u * kWidth + 314u]).r == 248 && unpackPixel(interpOut[10u * kWidth + 0u]).r == 0,
+            "Camera cut did not snap to scrollX=200");
+}
+
+// 8. Milestone 4: 10-minute (36,000-tick) FramePacer wall-time parity across Off / 60 / 90 / 120 / Match display
+void testFramePacer10MinuteWallTime() {
+    using port::FramePacer;
+    using port::FrameRateMode;
+    constexpr uint64_t kTenMinTicks = 36000;
+    const uint64_t kStartNs = 1'000'000'000ull;
+    const uint64_t expectedEndNs = kStartNs + static_cast<uint64_t>(std::llround(static_cast<double>(kTenMinTicks) * FramePacer::kNtscTickNs));
+
+    struct Config {
+        FrameRateMode mode;
+        double displayHz;
+        double expectedPresentRatio;
+    };
+    const Config configs[] = {
+        {FrameRateMode::Off, 60.0, 1.0},
+        {FrameRateMode::Fps60, 60.0, 1.0},
+        {FrameRateMode::Fps90, 120.0, 1.5},
+        {FrameRateMode::Fps120, 120.0, 2.0},
+        {FrameRateMode::MatchDisplay, 144.0, 144.0 / FramePacer::kNtscFieldHz},
+    };
+
+    for (const Config &cfg : configs) {
+        FramePacer pacer;
+        pacer.Reset(kStartNs);
+        uint64_t nowNs = kStartNs;
+        uint64_t presents = 0;
+        while (pacer.TickCount() < kTenMinTicks) {
+            pacer.ConsumeDueTicks(nowNs, 100);
+            if (pacer.ShouldPresent(nowNs)) {
+                const float alpha = pacer.InterpolationAlpha(nowNs, cfg.mode, cfg.displayHz, 100);
+                require(alpha >= 0.0f && alpha <= 1.0f, "FramePacer alpha out of [0, 1]");
+                presents++;
+            }
+            if (pacer.TickCount() >= kTenMinTicks) {
+                break;
+            }
+            nowNs = pacer.NextWakeNs(nowNs, cfg.mode, cfg.displayHz, 100);
+        }
+        const uint64_t elapsedNs = nowNs - kStartNs;
+        const uint64_t expectedElapsedNs = expectedEndNs - kStartNs;
+        const uint64_t diffNs = elapsedNs > expectedElapsedNs ? (elapsedNs - expectedElapsedNs) : (expectedElapsedNs - elapsedNs);
+        // Must finish within 1 tick (~16.715 ms) of the exact 10-minute wall time across every setting.
+        require(diffNs <= static_cast<uint64_t>(FramePacer::kNtscTickNs), "10-minute movie wall time drifted by more than 1 tick");
+        const double actualRatio = static_cast<double>(presents) / static_cast<double>(kTenMinTicks);
+        require(std::fabs(actualRatio - cfg.expectedPresentRatio) < 0.02, "Presentation frame rate ratio mismatch");
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -479,7 +726,10 @@ int main(int argc, char **argv) {
         testBgSpriteWindow(runner);
         testSpecialCcAndPostCcOffset(runner);
         testActiveDisplayRegLatch(runner);
-        std::cout << "runtime_video: 5/5 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
+        testInterpStableIdentityAndSnap(runner);
+        testInterpScrollWrapAndCut(runner);
+        testFramePacer10MinuteWallTime();
+        std::cout << "runtime_video: 8/8 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
         return 0;
     } catch (const std::exception &ex) {
         std::cerr << "runtime_video: FAIL: " << ex.what() << "\n";

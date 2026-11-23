@@ -110,6 +110,29 @@ inline constexpr std::uint32_t kObjectPoolBase = 0x060c74f4;
 inline constexpr std::uint32_t kObjectUpdateLoop = 0x060baf08;
 inline constexpr std::uint32_t kObjectPoolInit = 0x060baf70;
 inline constexpr std::uint32_t kObjectAlloc = 0x060bafb8;
+inline constexpr std::uint32_t kCurrentObjectPtr = 0x060dc6c4; // 32-bit BE pointer to active slot in kObjectUpdateLoop (0 outside)
+
+// Astal high-level sprite queue & Z-bucket sorter (A0SYS.BIN -> SBL SPR_2 VDP1 table at 0x25c000c0).
+inline constexpr std::uint32_t kSpriteQueueCopyCmd = 0x060b9b04;
+inline constexpr std::uint32_t kSpriteQueueReset = 0x060b9b34;
+inline constexpr std::uint32_t kSpriteQueueFlush = 0x060b9b5e;
+inline constexpr std::uint32_t kSpriteQueueAdd0 = 0x060b9dac;
+inline constexpr std::uint32_t kSpriteQueueAdd1 = 0x060b9e94;
+inline constexpr std::uint32_t kSpriteQueueAdd2 = 0x060b9fa0;
+inline constexpr std::uint32_t kSpriteQueueAdd3 = 0x060ba092;
+inline constexpr std::uint32_t kSpriteQueueAdd4 = 0x060ba23c;
+inline constexpr std::uint32_t kSpriteQueueAdd5 = 0x060ba5fc;
+inline constexpr std::uint32_t kSpriteQueueAdd6 = 0x060ba780;
+inline constexpr std::uint32_t kSpriteQueueAdd7 = 0x060baa58;
+inline constexpr std::uint32_t kSpriteQueueAdd8 = 0x060bab08;
+inline constexpr std::uint32_t kSpriteQueueAdd9 = 0x060babc0;
+inline constexpr std::uint32_t kSpriteDmaQueueCount = 0x060d2ee0;  // 32-bit BE queued VDP1 DMA upload count
+inline constexpr std::uint32_t kSpriteQueueCount = 0x060d2ee4;     // 32-bit BE queued sprite command count (0..256)
+inline constexpr std::uint32_t kSpriteQueueCommands = 0x060d37ec;  // 256 x 32-byte staged VDP1 commands
+inline constexpr std::uint32_t kSpriteZBucketTable = 0x060d57ec;   // 256 x 32-byte Z-bucket queue indices
+inline constexpr std::uint32_t kSpriteZBucketCounts = 0x060d77ec;  // 256 x 1-byte per-bucket counts
+inline constexpr std::uint32_t kSpriteTopBucketTable = 0x060d78ec; // 256 x 1-byte top-priority queue indices
+inline constexpr std::uint32_t kSpriteTopBucketCount = 0x060d79fc; // 8-bit top-priority count
 
 // Options / Secret Mode / Stage Select / Gameplay flags in resident RAM.
 inline constexpr std::uint32_t kPauseFlagLong = 0x060dbb74;           // 32-bit BE longword (0=running, 1=paused)

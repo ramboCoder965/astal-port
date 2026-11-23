@@ -69,3 +69,16 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   - Launch `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"` (either `--video gpu` or `--video software`), press Start on `PRESS START BUTTON`, and select `VISUAL TEST` directly below `OPTIONS`.
   - Use Up/Down to pick a scene, Left/Right to switch between `Effects Showcase` (15 curated effect scenes) and `Stage Select (25)`, `X` to toggle testing-only player invulnerability (`[INVULN: ON/OFF]`, also available via `--test-invulnerable` CLI flag), A/C/Start to launch, and B to return to the title menu.
   - Before release, set `ASTAL_ENABLE_VISUAL_TEST 0` in `games/astal/src/visual_test.h` (or remove `visual_test.{h,cpp}`).
+
+## Milestone 4 — Frame Pacing, 60 / 90 / 120 fps Interpolation & VSync / VRR
+
+- **Commands to run**:
+  - Default (original ~60 Hz, lowest latency, interpolation off): `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"`
+  - 90 fps (recommended on a VRR / FreeSync / G-Sync monitor; adds 1 tick = 16.7 ms interpolation latency): `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --features frame_rate=90`
+  - 120 fps (or Match display): `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --features frame_rate=120` (or `frame_rate="Match display"`), optionally with `,vsync=On` (or toggle **Frame rate** and **VSync** live in the Display menu).
+  - Test both `--video gpu` and `--video software` (and Windows `build/astal-windows/astal.exe` on real Windows hardware).
+- **What to look for**:
+  1. **Smooth motion above 60 Hz**: Run, jump, and scroll in Stage 1 (`R11.BIN`), `R22.BIN` (*Volcanic Valley*), and `R31.BIN` (*The River of Dreams*). Confirm Astal, enemies, background scroll layers, and `RBG0` perspective floors move smoothly at 90/120/Match-display without judder.
+  2. **No ghost sprites or smear**: Confirm sprites snap cleanly (no ghosting, stretching, or mid-screen streaks) when enemies/effects spawn or die, when Astal changes animation frames or turns around, on camera cuts, and across stage/mode transitions.
+  3. **Original gameplay speed & cutscene cadence**: Confirm gameplay speed feels identical across `Off`, `60`, `90`, `120`, and `Match display`, and that Cinepak anime cutscenes (`BPT.BIN` intro, `CPT.BIN` cutscenes) play at their original 15 fps cadence without interpolation artifacts.
+  4. **VSync / VRR behavior**: Confirm toggling `VSync` On/Off takes effect cleanly without crashes, tearing behaves as expected with VSync Off, and VRR displays pace 90 fps smoothly.

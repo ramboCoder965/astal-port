@@ -1084,6 +1084,57 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - Validates `capture.json` metadata (`codec`, `video_stream` width/height, `extracted_frames`, `mov_deleted`), exact `(224, 320, 3)` dimensions, reference RGBA SHA-256 integrity, candidate RGBA SHA-256, `pct_exact`, `pct_within_8`, `mad`, zero runtime warnings, and `SATRECOMP_TEST_WRITES` application, and deletes non-checkpoint intermediate candidate screenshots.
   - Verified `python3 tools/check_ref_parity.py --suite extended --jobs 4` passes all **18/18 scenes (`75/75` checkpoints)** (`work/astal/ref-parity-bcyoun3m/report.json`), alongside `40/40` Python unit tests, `python3 tools/check_runtime.py --test all` (`5/5` `runtime_video` + `runtime_cd`), and `python3 tools/check_gpu_parity.py --suite core` (`4/4` PASS, `work/astal/gpu-parity-sz19ucn6/report.json`).
 
+## Milestone 4 — Frame Pacing, 60 / 90 / 120 fps Interpolation & VSync / VRR
+
+Graphics fix category: `Performance` (opt-in presentation-rate interpolation above 60 Hz, defaulting to `Off` so original ~60 Hz pixels and logic timing remain untouched).
+
+### 1. Empirical Tick-Rate & Cutscene Cadence Measurement
+
+- Measured `kFrameCounterLong` (`0x060dbb4c`) vs VBLANK ticks across `mode01-logo`, `mode02-apt`, `mode03-bpt`, `mode05-cpt`, `mode08-title`, `stage-r11`, `stage-r31`, `boss-r14`, and `boss-r64` via `SATRECOMP_PEEK`:
+  - All SH-2 main-loop modes and all 25 `R*.BIN` overlays advance logic at **1 tick per NTSC VBlank (~59.8261 Hz in `satrecomp`, 60 Hz nominal)** (`119/119` counter increments across 120 active ticks; `APT.BIN` runs its own internal 60 Hz VBlank loop).
+  - Inspected all 3 Sega FILM / Cinepak `.CPK` streams on disc (`APT.CPK`, `BPT.CPK`, `CPT.CPK`): all are `320x224` encoded at **15.00 fps** (`time_scale=30, dur=2` in `APT.CPK`/`BPT.CPK`; `time_scale=600, dur=40` in `CPT.CPK` — 1 new video frame per 4 NTSC VBlanks).
+
+### 2. Astal Sprite-List Builder & Stable Object-Slot Identity Tracking
+
+- Reverse-engineered Astal's sprite queue in `A0SYS.BIN` (`games/astal/src/addresses.h`) and verified exact `0x000C0 + k * 0x20` VDP1 VRAM command addresses against `SATRECOMP_VDP1_DUMP` at frame 760:
+  - `kCurrentObjectPtr` (`0x060dc6c4`), `kSpriteQueueCopyCmd` (`0x060b9b04`), `kSpriteQueueReset` (`0x060b9b34`), `kSpriteQueueFlush` (`0x060b9b5e`), `kSpriteQueueAdd0..9` (`0x060b9dac..0x060babc0`), `kSpriteDmaQueueCount` (`0x060d2ee0`), `kSpriteQueueCount` (`0x060d2ee4`), `kSpriteQueueCommands` (`0x060d37ec`), `kSpriteZBucketTable` (`0x060d57ec`), `kSpriteZBucketCounts` (`0x060d77ec`), `kSpriteTopBucketTable` (`0x060d78ec`), `kSpriteTopBucketCount` (`0x060d79fc`).
+- Registered 12 read-only observer lifts in `games/astal/src/astal_game.cpp` (`ObserveSpriteQueueReset`, `ObserveSpriteQueueFlush`, `ObserveSpriteQueueAdd0..9` — all returning `false` so original recompiled SH-2 code always runs unaltered with `lifted routines run 0 times`).
+- Updated `satrecomp::Call()` (`runtime/recomp.cpp`) so observer lifts returning `false` execute and continue cleanly into the native callee without altering cycle/call accounting.
+- Added `Game::commandIdentity(vdp1Address)` and `Game::disallowInterpolation()` callbacks (`runtime/game.{h,cpp}`):
+  - `QueryCommandIdentity` maps each emitted VDP1 command address to `(objectPtr << 16) | perObjectDrawOrdinal` for stable cross-tick matching independent of Z-bucket sort order.
+  - `DisallowInterpolation` snaps cleanly on mode/round/stage transitions, Cinepak cutscenes (`mode == 3` or `mode == 5 && state == 0x0d`), and gameplay pause.
+
+### 3. Decoupled Presentation, `FramePacer`, VDP1/VDP2 Interpolation & VSync/VRR (`tools/patches/satrecomp-z-frame-pacing-interp.patch`)
+
+- **`port/frame_pacer.h`**: Added `FrameRateMode` (`Off`, `Fps60`, `Fps90`, `Fps120`, `MatchDisplay`) and `FramePacer` with monotonic fixed-step simulation deadlines (`kNtscTickNs = 1e9 / 59.8261`), `ConsumeDueTicks()`, `ShouldPresent()`, `InterpolationAlpha()`, and `NextWakeNs()`. Game logic speed never scales with display/target refresh rate.
+- **VDP1 & VDP2 Interpolation (`video/renderer.{h,cpp}`, `video/layers.cpp`, `video/raster.cpp`, `video/frame.h`, `video/gpu.{h,cpp}`)**:
+  - Latches `m_displayCommands` / `m_prevDisplayCommands` and `m_displayVram1` inside `SwapFramebuffer()`, phase-locked to the VDP1 buffer actually displayed alongside tick `T`'s VDP2 layers.
+  - Matches VDP1 sprites by stable `identity` (from `Game::commandIdentity`), interpolating positions/scales/distortion vertices while never interpolating animation frame (`CMDSRCA`), palette (`CMDCOLR`), or priority; snaps on spawn, death (no ghosting), animation/palette change, teleport/wrap (`> 48` px), scene cut, or camera cut (`> 64` px).
+  - Interpolates per-line VDP2 scroll positions and zoom factors with wrap-aware arithmetic (and `RBG0` perspective floor lines).
+  - Software mode renders into scratch `m_interpFB` + `m_interpFramebuffer`; GPU mode renders into scratch `m_spritesInterp` (`Frame::directDisplayDraw = true`), leaving double-buffered simulation state untouched.
+- **Options & VSync/VRR (`port/port.h`, `port/main.cpp`, `port/frontend_sdl.cpp`, `runtime/game.cpp`)**:
+  - Added Display options `"frame_rate"` (`Off|60|90|120|Match display`, default `Off`) and `"vsync"` (`Off|On`, default `Off`), with `--features` accepting case-insensitive choice names (`frame_rate=120`, `vsync=On`) as well as indices.
+  - Wired `SDL_GPU_PRESENTMODE_VSYNC` vs `IMMEDIATE`/`MAILBOX` and `SDL_SetRenderVSync()` for VSync/VRR switching, plus `--interp-shot-every N:PREFIX` for headless mid-frame verification.
+  - Exported all Milestone 4 `satrecomp` changes to `tools/patches/satrecomp-z-frame-pacing-interp.patch` (`1,331` lines; verified forward-apply on patched base and reverse-apply on `third_party/eval/satrecomp`).
+
+### 4. Milestone 4 Verification Results
+
+- **Unit & Timing Acceptance (`tests/runtime_video.cpp`, `python3 tools/check_runtime.py --test all`)**:
+  - `runtime_cd`: PASS.
+  - `runtime_video`: **`8/8` tests passed (`gpu=yes`)**, including:
+    - `testInterpStableIdentityAndSnap`: verifies stable object-ID matching across reordered VDP1 command slots, animation-change snap, teleport snap (`> 48` px), and zero ghosting on despawn (both SW and GPU).
+    - `testInterpScrollWrapAndCut`: verifies wrap-aware VDP2 scroll interpolation and camera-cut snap (`> 64` px).
+    - `testFramePacer10MinuteWallTime`: simulates a full 10-minute (`36,000`-tick) run across `Off`, `60`, `90`, `120`, and `MatchDisplay` (144 Hz), confirming identical wall-clock duration within 1 tick (`16.715 ms`) and exact presentation counts.
+- **Per-Tick Hash Identity (`frame_rate=120` vs `90` vs `60` vs `Off`) & Active-Motion Interpolation**:
+  - `boot.txt` (900f, SW), `gameplay-probe.txt` (2450f & 2700f, SW + GPU Vulkan), and `mode03-bpt.txt` (1350f, SW): bit-for-bit identical per-frame hash logs across `Off`, `60`, `90`, and `120`, with `0` interpreter fallbacks and `0` lifted routines run.
+  - Active-motion mid-frame captures (`work/astal/m4-interp-verify/`, `gameplay-probe.txt` frames 2450 & 2700): confirms non-zero smooth interpolation in both SW (`frame 2450: 26,924/71,680 px = 37.56%, MAD=6.589`; `frame 2700: 20,725/71,680 px = 28.91%, MAD=4.091`) and GPU Vulkan (`frame 2450: 26,924 px, MAD=6.588`; `frame 2700: 20,725 px, MAD=4.091`), with identical SW-vs-GPU parity on interpolated frames (`frame 2450 MAD=0.0618`, `frame 2700 MAD=0.0285`).
+- **Regression Suites & Cross-Platform Windows/Wine**:
+  - `python3 -m unittest discover -s tools -p 'test_*.py'`: `40/40` PASS.
+  - `python3 tools/check_gpu_parity.py --suite core`: `4/4` PASS (`work/astal/gpu-parity-atrtyk3c/report.json`).
+  - `python3 tools/check_ref_parity.py --suite core`: `7/7` stages (`29/29` checkpoints) PASS (`work/astal/ref-parity-_7pdy_b2/report.json`).
+  - MinGW-w64 Windows cross-build (`build/astal-windows/astal.exe`) compiled cleanly with zero warnings; headless/muted Wine smoke test (`boot.txt` 900f) confirmed `--list-features` (`frame_rate`, `vsync`), bit-for-bit identical Wine `120` vs `60` hashes, and exact Wine-vs-Linux `120` hash parity.
+  - Human visual/playtest check logged in `docs/HUMAN_CHECKS.md`.
+
 
 
 
