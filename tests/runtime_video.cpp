@@ -710,6 +710,124 @@ void testFramePacer10MinuteWallTime() {
     }
 }
 
+void testIntegerScalingAndFitRects(DualRunner &runner) {
+    using satrecomp::video::FitPicture;
+
+    // 1080p (4x = 896), 1440p (6x = 1344), 2160p (9x = 2016) integer scaling checks for 320x224
+    const SDL_FRect r1080Sq = FitPicture(1920, 1080, 320.0f, 224.0f, 4.0f / 3.0f, 0, 1);
+    require(r1080Sq.w == 1280.0f && r1080Sq.h == 896.0f && r1080Sq.x == 320.0f && r1080Sq.y == 92.0f,
+            "1080p integer square-pixel rect mismatch");
+    const SDL_FRect r1440Sq = FitPicture(2560, 1440, 320.0f, 224.0f, 4.0f / 3.0f, 0, 1);
+    require(r1440Sq.w == 1920.0f && r1440Sq.h == 1344.0f && r1440Sq.x == 320.0f && r1440Sq.y == 48.0f,
+            "1440p integer square-pixel rect mismatch");
+    const SDL_FRect r2160Sq = FitPicture(3840, 2160, 320.0f, 224.0f, 4.0f / 3.0f, 0, 1);
+    require(r2160Sq.w == 2880.0f && r2160Sq.h == 2016.0f && r2160Sq.x == 480.0f && r2160Sq.y == 72.0f,
+            "2160p integer square-pixel (9x) rect mismatch");
+
+    // 4:3 NTSC integer scaling checks
+    const SDL_FRect r2160Ntsc = FitPicture(3840, 2160, 320.0f, 224.0f, 4.0f / 3.0f, 0, 0);
+    require(r2160Ntsc.h == 2016.0f && r2160Ntsc.w == 2688.0f && r2160Ntsc.x == 576.0f && r2160Ntsc.y == 72.0f,
+            "2160p integer 4:3 rect mismatch");
+
+    // Fit-height (sharp-bilinear) at 1080p / 1440p / 2160p
+    const SDL_FRect r1080Fit = FitPicture(1920, 1080, 320.0f, 224.0f, 4.0f / 3.0f, 1, 0);
+    require(r1080Fit.w == 1440.0f && r1080Fit.h == 1080.0f && r1080Fit.x == 240.0f && r1080Fit.y == 0.0f,
+            "1080p fit-height 4:3 rect mismatch");
+    const SDL_FRect r2160Fit = FitPicture(3840, 2160, 320.0f, 224.0f, 4.0f / 3.0f, 1, 0);
+    require(r2160Fit.w == 2880.0f && r2160Fit.h == 2160.0f && r2160Fit.x == 480.0f && r2160Fit.y == 0.0f,
+            "2160p fit-height 4:3 rect mismatch");
+
+    // Fill (stretch) check
+    const SDL_FRect r2160Fill = FitPicture(3840, 2160, 320.0f, 224.0f, 4.0f / 3.0f, 1, 2);
+    require(r2160Fill.w == 3840.0f && r2160Fill.h == 2160.0f && r2160Fill.x == 0.0f && r2160Fill.y == 0.0f,
+            "2160p fill rect mismatch");
+
+    if (!runner.gpuReady) {
+        return;
+    }
+
+    // GPU 1x, 4x, and 9x integer-scale exactness test: downsampling by N must reproduce 1x bit-for-bit.
+    VideoFixture f;
+    f.setCram(1, bgr555(31, 10, 5));
+    f.setCram(2, bgr555(5, 25, 31));
+    std::fill(f.vram1.begin() + 0x10000, f.vram1.begin() + 0x10020, 0x11u); // 8x8 idx 1
+
+    const uint16_t sysClip[16] = {0x0009, 0, 0, 0, 0, 0, 0, 0, 0, 0, 319, 223};
+    const uint16_t sprite[16] = {0x0000, 0, 0x0080, 0x0000, 0x10000 / 8, (1u << 8) | 8u, 100, 80, 0, 0, 0, 0, 0, 0, 0, 0};
+    f.writeVdp1Cmd(0, sysClip);
+    f.writeVdp1Cmd(1, sprite);
+    f.writeEndCmd(2);
+
+    Renderer r(f.mem);
+    satrecomp::video::Frame captured;
+    r.SetMode(Renderer::Mode::Gpu, nullptr);
+    r.SetGpuFrameCallback([&](const satrecomp::video::Frame &frame) { captured = frame; });
+    r.Reset(true);
+    r.SetResolution(kWidth, kHeight, false);
+    r.WriteVdp1Reg(0x00, 0x0000);
+    r.WriteVdp1Reg(0x06, 0x0000);
+    r.WriteVdp1Reg(0x08, 0x0000);
+    r.WriteVdp1Reg(0x0A, ((kWidth / 8) << 9) | (kHeight - 1));
+    r.WriteVdp2Reg(0x00, 0x8000);
+    r.WriteVdp2Reg(0x0E, 0x0000);
+    r.WriteVdp2Reg(0xF0, 0x0505);
+    r.LatchDisplayMode();
+
+    for (int tick = 0; tick < 2; tick++) {
+        r.EraseFramebuffer(0);
+        r.SwapFramebuffer();
+        r.BeginDrawing();
+        r.DrawCommand(0x00);
+        r.DrawCommand(0x20);
+        r.EndDrawing();
+        r.BeginFrame();
+        for (uint32_t y = 0; y < kHeight; y++) {
+            r.RenderLine(y);
+        }
+        r.EndFrame();
+    }
+
+    auto renderAtScale = [&](uint32_t outScale, uint32_t internalScale, std::vector<uint32_t> &out) {
+        satrecomp::video::Gpu gpu;
+        require(gpu.Init(runner.device), "Gpu::Init failed in integer-scale test");
+        gpu.SetScale(internalScale);
+        gpu.SetOutputSize(320u * outScale, 224u * outScale);
+        gpu.Draw(captured);
+        gpu.Draw(captured);
+        require(gpu.Read(out), "Gpu::Read failed in integer-scale test");
+        gpu.Shutdown();
+    };
+
+    std::vector<uint32_t> img1x, img4x, img9x, imgHighRes;
+    renderAtScale(1, 1, img1x);
+    renderAtScale(4, 1, img4x);
+    renderAtScale(9, 1, img9x);
+    renderAtScale(4, 4, imgHighRes);
+    require(img1x.size() == 320u * 224u && img4x.size() == 1280u * 896u && img9x.size() == 2880u * 2016u &&
+                imgHighRes.size() == 1280u * 896u,
+            "Unexpected GPU output dimensions in integer-scale test");
+
+    auto verifyIntegerUpscale = [&](const std::vector<uint32_t> &scaled, uint32_t s, const char *label) {
+        const uint32_t w = 320u * s;
+        for (uint32_t y = 0; y < 224u; y++) {
+            for (uint32_t x = 0; x < 320u; x++) {
+                const uint32_t expected = img1x[y * 320u + x];
+                for (uint32_t dy = 0; dy < s; dy++) {
+                    for (uint32_t dx = 0; dx < s; dx++) {
+                        if (scaled[(y * s + dy) * w + (x * s + dx)] != expected) {
+                            throw std::runtime_error(std::string(label) + ": pixel mismatch at (" + std::to_string(x) + "," +
+                                                     std::to_string(y) + ")");
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    verifyIntegerUpscale(img4x, 4, "GPU 4x integer scale");
+    verifyIntegerUpscale(img9x, 9, "GPU 9x integer scale");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -729,7 +847,8 @@ int main(int argc, char **argv) {
         testInterpStableIdentityAndSnap(runner);
         testInterpScrollWrapAndCut(runner);
         testFramePacer10MinuteWallTime();
-        std::cout << "runtime_video: 8/8 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
+        testIntegerScalingAndFitRects(runner);
+        std::cout << "runtime_video: 9/9 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
         return 0;
     } catch (const std::exception &ex) {
         std::cerr << "runtime_video: FAIL: " << ex.what() << "\n";

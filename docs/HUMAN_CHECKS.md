@@ -82,3 +82,17 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   2. **No ghost sprites or smear**: Confirm sprites snap cleanly (no ghosting, stretching, or mid-screen streaks) when enemies/effects spawn or die, when Astal changes animation frames or turns around, on camera cuts, and across stage/mode transitions.
   3. **Original gameplay speed & cutscene cadence**: Confirm gameplay speed feels identical across `Off`, `60`, `90`, `120`, and `Match display`, and that Cinepak anime cutscenes (`BPT.BIN` intro, `CPT.BIN` cutscenes) play at their original 15 fps cadence without interpolation artifacts.
   4. **VSync / VRR behavior**: Confirm toggling `VSync` On/Off takes effect cleanly without crashes, tearing behaves as expected with VSync Off, and VRR displays pace 90 fps smoothly.
+
+## Milestone 5 — Resolution up to 4K, Unaltered Pixels & Fullscreen Modes
+
+- **Commands to run**:
+  - Default (native resolution, integer scaling with point sampling, centred, 4:3 NTSC): `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"`
+  - Square pixels integer scaling: `--features display_scaling=Integer,display_shape="Square pixels"`
+  - Fit-height sharp-bilinear: `--features display_scaling="Fit (sharp-bilinear)"`
+  - Optional high-res sprites & zoom enhancement (off by default): `--features high_res_sprites=On`
+  - Borderless / Exclusive fullscreen: `--features display_mode="Borderless fullscreen"` or `--features display_mode="Exclusive fullscreen",fullscreen_res=3840x2160` (or toggle live in the Display menu / `F11` / `Alt+Enter`).
+- **What to look for**:
+  1. **Unaltered pixels at 1080p / 1440p / 2160p**: Confirm default `Integer` scaling produces crisp point-sampled pixels with black bars (`4x = 896` lines at 1080p, `6x = 1344` lines at 1440p, `9x = 2016` lines at 2160p) and no blur or shimmer.
+  2. **Fit (sharp-bilinear) vs Smooth**: Confirm `Fit (sharp-bilinear)` fills display height with crisp pixel interiors and even pixel widths (no shimmering pixels while scrolling), and `Fill` (stretch) stays off by default.
+  3. **High-res sprites & zoom enhancement**: Toggle `High-res sprites & zoom (enhancement)` On in a stage with scaled/rotated sprites (`R11`, `R22`, `R31`) and confirm cleaner edges using original point-sampled texels without altering pixel art.
+  4. **Display modes**: Confirm `Windowed`, `Borderless fullscreen`, and `Exclusive fullscreen` (with the display's enumerated resolutions in `Fullscreen resolution`) switch cleanly on both Linux and real Windows hardware.

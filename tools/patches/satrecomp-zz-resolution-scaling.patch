@@ -1,0 +1,469 @@
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index ead4fb4..d749a88 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -119,6 +119,39 @@ int RunWindowed(Port &port) {
+         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+         return 1;
+     }
++    // Populate fullscreen_res feature choices with unique resolutions reported by the primary display
++    {
++        static std::vector<std::string> s_dynamicResLabels;
++        if (const SDL_DisplayID did = SDL_GetPrimaryDisplay()) {
++            int modeCount = 0;
++            if (SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(did, &modeCount)) {
++                for (satrecomp::Feature &f : satrecomp::TheGame().features) {
++                    if (std::string(f.name) == "fullscreen_res") {
++                        s_dynamicResLabels.reserve(s_dynamicResLabels.size() + static_cast<size_t>(modeCount));
++                        for (int i = 0; i < modeCount; i++) {
++                            if (!modes[i] || modes[i]->w <= 0 || modes[i]->h <= 0) {
++                                continue;
++                            }
++                            const std::string label = std::to_string(modes[i]->w) + "x" + std::to_string(modes[i]->h);
++                            bool exists = false;
++                            for (const char *c : f.choices) {
++                                if (c && label == c) {
++                                    exists = true;
++                                    break;
++                                }
++                            }
++                            if (!exists) {
++                                s_dynamicResLabels.push_back(label);
++                                f.choices.push_back(s_dynamicResLabels.back().c_str());
++                            }
++                        }
++                        break;
++                    }
++                }
++                SDL_free(modes);
++            }
++        }
++    }
+     g_bindings = LoadBindings(port.opt.settingsPath);
+     // (the Display page's Window size, in times 240 lines, unless --scale says)
+     static const int kWindowTimes[] = {3, 2, 4, 5, 6};
+@@ -210,10 +243,64 @@ int RunWindowed(Port &port) {
+         SDL_DestroyWindow(window);
+         window = nullptr;
+     };
+-    if (!openWindow(windowWidth, 240 * scale, port.opt.fullscreen ? SDL_WINDOW_FULLSCREEN : 0)) {
++    auto applyDisplayMode = [&](int mode, int resIdx) {
++        if (!window) {
++            return;
++        }
++        if (mode == 0) {
++            SDL_SetWindowFullscreenMode(window, nullptr);
++            SDL_SetWindowFullscreen(window, false);
++            return;
++        }
++        if (mode == 2) {
++            int reqW = 0, reqH = 0;
++            for (const satrecomp::Feature &f : satrecomp::TheGame().features) {
++                if (std::string(f.name) == "fullscreen_res" && resIdx > 0 && resIdx < static_cast<int>(f.choices.size())) {
++                    sscanf(f.choices[resIdx], "%dx%d", &reqW, &reqH);
++                    break;
++                }
++            }
++            const SDL_DisplayID did = SDL_GetDisplayForWindow(window) ? SDL_GetDisplayForWindow(window) : SDL_GetPrimaryDisplay();
++            if (did) {
++                if (reqW <= 0 || reqH <= 0) {
++                    if (const SDL_DisplayMode *dm = SDL_GetDesktopDisplayMode(did)) {
++                        reqW = dm->w;
++                        reqH = dm->h;
++                    }
++                }
++                SDL_DisplayMode closest{};
++                if (reqW > 0 && reqH > 0 && SDL_GetClosestFullscreenDisplayMode(did, reqW, reqH, 0.0f, true, &closest)) {
++                    SDL_SetWindowFullscreenMode(window, &closest);
++                    SDL_SetWindowFullscreen(window, true);
++                    return;
++                }
++            }
++        }
++        SDL_SetWindowFullscreenMode(window, nullptr);
++        SDL_SetWindowFullscreen(window, true);
++    };
++    int initialDisplayMode = satrecomp::FeatureValue("display_mode");
++    if (port.opt.fullscreen && initialDisplayMode == 0) {
++        initialDisplayMode = 1;
++        satrecomp::SetFeatureValue("display_mode", 1);
++    }
++    if (!openWindow(windowWidth, 240 * scale, initialDisplayMode != 0 ? SDL_WINDOW_FULLSCREEN : 0)) {
+         return 1;
+     }
++    if (initialDisplayMode != 0) {
++        applyDisplayMode(initialDisplayMode, satrecomp::FeatureValue("fullscreen_res"));
++    }
++    int shownHighRes = satrecomp::FeatureValue("high_res_sprites");
++    auto applyHighRes = [&](int hrVal) {
++        if (!port.gpu) {
++            return;
++        }
++        const bool wantHighRes = (hrVal != 0) || (port.opt.internalScale > 1);
++        port.gpu->SetHighRes(wantHighRes);
++        port.gpu->SetScale(wantHighRes ? port.opt.internalScale : 1u);
++    };
+     if (port.gpu) {
++        applyHighRes(shownHighRes);
+         port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
+     }
+ 
+@@ -273,7 +360,9 @@ int RunWindowed(Port &port) {
+         }
+     };
+     SDL_Texture *texture = nullptr;
++    SDL_Texture *sharpTexture = nullptr;
+     uint32_t texW = 0, texH = 0;
++    uint32_t sharpTexW = 0, sharpTexH = 0;
+     uint64_t shownSerial = 0;
+     std::vector<uint32_t> frameCopy;
+     std::vector<uint32_t> shadedPixels, softwareShown; // (the GPU's picture read back for a shader; the software one)
+@@ -304,10 +393,41 @@ int RunWindowed(Port &port) {
+             int wide = 0, high = 0;
+             SDL_GetCurrentRenderOutputSize(renderer, &wide, &high);
+             const int scaling = satrecomp::FeatureValue("display_scaling");
+-            SDL_SetTextureScaleMode(texture, scaling == 2 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+             const SDL_FRect where = satrecomp::video::FitPicture(wide, high, static_cast<float>(texW), static_cast<float>(texH), 4.0f / 3.0f, scaling,
+                                                                  satrecomp::FeatureValue("display_shape"));
+-            SDL_RenderTexture(renderer, texture, nullptr, &where);
++            const uint32_t dstW = static_cast<uint32_t>(where.w);
++            const uint32_t dstH = static_cast<uint32_t>(where.h);
++            bool drewSharp = false;
++            if (scaling == 1 && dstW > texW && dstH > texH && texW > 0 && texH > 0) {
++                const uint32_t intScale = std::max<uint32_t>(1, std::min(dstW / texW, dstH / texH));
++                const uint32_t preW = texW * intScale;
++                const uint32_t preH = texH * intScale;
++                if (intScale > 1 && (preW != dstW || preH != dstH)) {
++                    if (!sharpTexture || sharpTexW != preW || sharpTexH != preH) {
++                        if (sharpTexture) {
++                            SDL_DestroyTexture(sharpTexture);
++                            sharpTexture = nullptr;
++                        }
++                        sharpTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_XBGR8888, SDL_TEXTUREACCESS_TARGET,
++                                                         static_cast<int>(preW), static_cast<int>(preH));
++                        sharpTexW = sharpTexture ? preW : 0;
++                        sharpTexH = sharpTexture ? preH : 0;
++                    }
++                    if (sharpTexture) {
++                        SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
++                        SDL_SetRenderTarget(renderer, sharpTexture);
++                        SDL_RenderTexture(renderer, texture, nullptr, nullptr);
++                        SDL_SetRenderTarget(renderer, nullptr);
++                        SDL_SetTextureScaleMode(sharpTexture, SDL_SCALEMODE_LINEAR);
++                        SDL_RenderTexture(renderer, sharpTexture, nullptr, &where);
++                        drewSharp = true;
++                    }
++                }
++            }
++            if (!drewSharp) {
++                SDL_SetTextureScaleMode(texture, (scaling == 3 || scaling == 1) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
++                SDL_RenderTexture(renderer, texture, nullptr, &where);
++            }
+         }
+         if (touchTexture) {
+             SDL_RenderTexture(renderer, touchTexture, nullptr, nullptr);
+@@ -423,6 +543,8 @@ int RunWindowed(Port &port) {
+     FramePacer pacer;
+     pacer.Reset(nextFrame);
+     int shownVsync = satrecomp::FeatureValue("vsync");
++    int shownDisplayMode = initialDisplayMode;
++    int shownFullscreenRes = satrecomp::FeatureValue("fullscreen_res");
+     uint64_t shownInterpSerial = 0;
+     auto queryDisplayRefresh = [&]() -> double {
+         if (window) {
+@@ -445,6 +567,19 @@ int RunWindowed(Port &port) {
+         // window is made again when it goes from none to one or back (an OpenGL window, or the GPU's)
+         if (port.gpu) {
+             port.gpu->SetFit(satrecomp::FeatureValue("display_scaling"), satrecomp::FeatureValue("display_shape"));
++            if (const int hrVal = satrecomp::FeatureValue("high_res_sprites"); hrVal != shownHighRes) {
++                shownHighRes = hrVal;
++                applyHighRes(hrVal);
++            }
++        }
++        {
++            const int dmVal = satrecomp::FeatureValue("display_mode");
++            const int resVal = satrecomp::FeatureValue("fullscreen_res");
++            if (dmVal != shownDisplayMode || resVal != shownFullscreenRes) {
++                shownDisplayMode = dmVal;
++                shownFullscreenRes = resVal;
++                applyDisplayMode(dmVal, resVal);
++            }
+         }
+         if (const int vsyncVal = satrecomp::FeatureValue("vsync"); vsyncVal != shownVsync) {
+             shownVsync = vsyncVal;
+@@ -480,6 +615,11 @@ int RunWindowed(Port &port) {
+                         SDL_DestroyTexture(texture);
+                         texture = nullptr;
+                     }
++                    if (sharpTexture) {
++                        SDL_DestroyTexture(sharpTexture);
++                        sharpTexture = nullptr;
++                        sharpTexW = sharpTexH = 0;
++                    }
+                     if (touchTexture) {
+                         SDL_DestroyTexture(touchTexture);
+                         touchTexture = nullptr;
+@@ -575,8 +715,11 @@ int RunWindowed(Port &port) {
+                     menuDirty = true;
+                 } else if (ev.key.scancode == SDL_SCANCODE_F11 ||
+                            (ev.key.scancode == SDL_SCANCODE_RETURN && (ev.key.mod & SDL_KMOD_ALT))) {
+-                    const bool fs = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
+-                    SDL_SetWindowFullscreen(window, !fs);
++                    const bool fs = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
++                    const int nextMode = fs ? 0 : (shownDisplayMode == 2 ? 2 : 1);
++                    shownDisplayMode = nextMode;
++                    satrecomp::SetFeatureValue("display_mode", nextMode);
++                    applyDisplayMode(nextMode, shownFullscreenRes);
+                 }
+                 break;
+             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+@@ -935,6 +1078,9 @@ int RunWindowed(Port &port) {
+     if (texture) {
+         SDL_DestroyTexture(texture);
+     }
++    if (sharpTexture) {
++        SDL_DestroyTexture(sharpTexture);
++    }
+     if (touchTexture) {
+         SDL_DestroyTexture(touchTexture);
+     }
+diff --git a/port/main.cpp b/port/main.cpp
+index 2c34743..77c1114 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -132,17 +132,31 @@ static void RegisterPortFeatures() {
+     game.features.push_back({"widescreen", "Display", "Widescreen",
+                              "16:9: fights show more at the sides. The launcher's switch changes with it. Needs high resolution.",
+                              satrecomp::kFeatureFirstPage});
+-    // (the Display page: how the picture is fitted to the window, video/gpu.h SetFit; the first choice of each
+-    // is how the port always drew it)
++    // (the Display page: how the picture is fitted to the window, video/gpu.h SetFit; default is native pixels
++    // with exact integer scaling and point sampling, centred)
+     game.features.push_back({"display_scaling", "Display", "Scaling",
+-                             "Sharp: as large as fits. Whole pixels: as tall as a whole number of the Saturn's lines fits, "
+-                             "a border round it. Smooth: with high resolution off, the Saturn's picture softened up to the "
+-                             "size (with it on, polygons are drawn at the window's size either way).",
+-                             0, {"Sharp", "Whole pixels", "Smooth"}});
++                             "Integer (default): whole multiple of the Saturn's lines with point sampling, centred "
++                             "(at 2160p: 9x = 2016 lines with small bars). Fit (sharp-bilinear): fills display height "
++                             "with crisp pixel interiors and no uneven pixel widths. Fit (nearest): fills height with "
++                             "point sampling. Smooth: bilinear filtering.",
++                             0, {"Integer", "Fit (sharp-bilinear)", "Fit (nearest)", "Smooth"}});
+     game.features.push_back({"display_shape", "Display", "Picture shape",
+-                             "4:3: as a television showed it (16:9 in widescreen). Square pixels: each pixel as wide as it "
+-                             "is tall, a little wider. Fill: the whole window or screen, stretched to it.",
++                             "4:3: NTSC television aspect ratio (16:9 in widescreen). Square pixels: 1:1 pixel aspect "
++                             "ratio (exact NxN integer blocks). Fill: stretch to the whole window (off by default).",
+                              0, {"4:3", "Square pixels", "Fill"}});
++    game.features.push_back({"high_res_sprites", "Display", "High-res sprites & zoom (enhancement)",
++                             "Off (default): render at native Saturn resolution with unaltered original pixels. "
++                             "On (enhancement): draw scaled/rotated VDP1 sprites and zoomed VDP2 planes directly at "
++                             "output resolution using point-sampled original texels for cleaner edges.",
++                             0, {"Off", "On"}});
++    game.features.push_back({"display_mode", "Display", "Display mode",
++                             "Windowed (default), Borderless fullscreen (desktop resolution), or Exclusive fullscreen "
++                             "(uses Fullscreen resolution). F11 or Alt+Enter toggles fullscreen.",
++                             0, {"Windowed", "Borderless fullscreen", "Exclusive fullscreen"}});
++    game.features.push_back({"fullscreen_res", "Display", "Fullscreen resolution",
++                             "Resolution used in Exclusive fullscreen mode (Desktop uses the display's native mode; "
++                             "additional modes reported by the display are listed at runtime).",
++                             0, {"Desktop", "1920x1080", "2560x1440", "3840x2160"}});
+     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
+     // made with librashader by tools/librashader.sh)
+     game.features.push_back({"display_shader", "Display", "Shader",
+diff --git a/video/gpu.cpp b/video/gpu.cpp
+index 2735585..e82a8e7 100644
+--- a/video/gpu.cpp
++++ b/video/gpu.cpp
+@@ -218,6 +218,8 @@ void Gpu::Shutdown() {
+     Release(m_vram2);
+     Release(m_floorLines);
+     Release(m_output);
++    Release(m_sharpTex);
++    m_sharpWidth = m_sharpHeight = 0;
+     Release(m_hud);
+     Release(m_plain);
+     Release(m_windowLayer);
+@@ -981,17 +983,24 @@ SDL_GPUDevice *CreateDevice(bool debug) {
+ }
+ 
+ SDL_FRect FitPicture(int width, int height, float columns, float lines, float aspect, int scaling, int shape) {
+-    // The picture's shape: its own; with square pixels, as many times wider than tall as it has columns for
+-    // lines (352 x 224 is 11:7; interlaced 704 x 448 the same); or the window's
++    // The picture's shape: 0 = NTSC 4:3 (or wider in widescreen), 1 = square pixels (columns / lines),
++    // 2 = fill (stretch to window, off by default).
+     const float window = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : aspect;
+     const float ratio = shape == 1 ? columns / lines : shape == 2 ? window : aspect;
+     SDL_FRect where{};
+-    if (scaling == 1) {
+-        // (as many of the window's rows to one of the picture's as fits with the picture's width too)
++    if (scaling == 0) {
++        // Integer scaling: largest whole multiple of native lines that fits in both dimensions, centred.
+         const int rows = static_cast<int>(lines > 300.0f ? lines / 2.0f : lines);
++        const int cols = static_cast<int>(columns);
+         for (int by = height / std::max(rows, 1); by >= 1; by--) {
+             where.h = static_cast<float>(by * rows);
+-            where.w = shape == 2 ? static_cast<float>(width) : std::round(where.h * ratio);
++            if (shape == 1) {
++                where.w = static_cast<float>(by * cols);
++            } else if (shape == 2) {
++                where.w = static_cast<float>(width);
++            } else {
++                where.w = std::round(where.h * ratio);
++            }
+             if (where.w <= static_cast<float>(width)) {
+                 where.x = std::floor((static_cast<float>(width) - where.w) / 2.0f);
+                 where.y = std::floor((static_cast<float>(height) - where.h) / 2.0f);
+@@ -1007,16 +1016,21 @@ SDL_FRect FitPicture(int width, int height, float columns, float lines, float as
+ }
+ 
+ SDL_FRect Gpu::Fit(int width, int height) const {
+-    return FitPicture(width, height, m_layerWidth ? static_cast<float>(m_layerWidth) : 352.0f,
++    return FitPicture(width, height, m_layerWidth ? static_cast<float>(m_layerWidth) : 320.0f,
+                       m_layerHeight ? static_cast<float>(m_layerHeight) : 224.0f, m_aspect, m_scaling, m_shape);
+ }
+ 
+ void Gpu::SizeFor(int width, int height) {
+-    if (m_native || (m_scaling == 2 && m_fixedScale)) {
+-        // (the Saturn's own size, times the fixed resolution's when smoothed up: a shader takes it as it is)
+-        const uint32_t times = m_native ? 1 : m_fixedScale;
++    if (m_native || !m_highRes) {
++        // Native resolution (unaltered original pixels): render at the Saturn's own size, then scale on Present.
++        const uint32_t cols = m_layerWidth ? m_layerWidth : 320;
+         const uint32_t lines = m_layerHeight ? m_layerHeight : 224;
+-        SetOutputSize(static_cast<uint32_t>(static_cast<float>(lines) * m_aspect + 0.5f) * times, lines * times);
++        SetOutputSize(cols, lines);
++        return;
++    }
++    if (m_scaling == 3 && m_fixedScale) {
++        const uint32_t lines = m_layerHeight ? m_layerHeight : 224;
++        SetOutputSize(static_cast<uint32_t>(static_cast<float>(lines) * m_aspect + 0.5f) * m_fixedScale, lines * m_fixedScale);
+         return;
+     }
+     const SDL_FRect where = Fit(width, height);
+@@ -1034,7 +1048,7 @@ void Gpu::Present(SDL_Window *window) {
+         SDL_SubmitGPUCommandBuffer(cmd);
+         return;
+     }
+-    // As SetFit says (as large as fits at the picture's shape, by default), black around it
++    // As SetFit says (integer point-sampled by default), black bars around it
+     const SDL_FRect where = Fit(static_cast<int>(width), static_cast<int>(height));
+     SizeFor(static_cast<int>(width), static_cast<int>(height));
+     {
+@@ -1047,17 +1061,54 @@ void Gpu::Present(SDL_Window *window) {
+     }
+     if (m_output) {
+         const bool overlay = m_overlayShown && m_overlay;
++        SDL_GPUTexture *srcTex = overlay ? m_overlay : m_output;
++        uint32_t srcW = overlay ? m_overlayWidth : m_outputWidth;
++        uint32_t srcH = overlay ? m_overlayHeight : m_outputHeight;
++        const uint32_t dstW = static_cast<uint32_t>(where.w);
++        const uint32_t dstH = static_cast<uint32_t>(where.h);
++
++        // Scaling 1 (Fit sharp-bilinear): 2-pass integer nearest prescale -> linear fit blit
++        if (!overlay && m_scaling == 1 && dstW > srcW && dstH > srcH) {
++            const uint32_t intScale = std::max<uint32_t>(1, std::min(dstW / std::max(srcW, 1u), dstH / std::max(srcH, 1u)));
++            const uint32_t preW = srcW * intScale;
++            const uint32_t preH = srcH * intScale;
++            if (intScale > 1 && (preW != dstW || preH != dstH)) {
++                if (!m_sharpTex || m_sharpWidth != preW || m_sharpHeight != preH) {
++                    Release(m_sharpTex);
++                    m_sharpTex = Texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, preW, preH, true);
++                    m_sharpWidth = m_sharpTex ? preW : 0;
++                    m_sharpHeight = m_sharpTex ? preH : 0;
++                }
++                if (m_sharpTex) {
++                    SDL_GPUBlitInfo pre{};
++                    pre.source.texture = srcTex;
++                    pre.source.w = srcW;
++                    pre.source.h = srcH;
++                    pre.destination.texture = m_sharpTex;
++                    pre.destination.w = preW;
++                    pre.destination.h = preH;
++                    pre.load_op = SDL_GPU_LOADOP_DONT_CARE;
++                    pre.filter = SDL_GPU_FILTER_NEAREST;
++                    SDL_BlitGPUTexture(cmd, &pre);
++                    srcTex = m_sharpTex;
++                    srcW = preW;
++                    srcH = preH;
++                }
++            }
++        }
++
+         SDL_GPUBlitInfo blit{};
+-        blit.source.texture = overlay ? m_overlay : m_output;
+-        blit.source.w = overlay ? m_overlayWidth : m_outputWidth;
+-        blit.source.h = overlay ? m_overlayHeight : m_outputHeight;
++        blit.source.texture = srcTex;
++        blit.source.w = srcW;
++        blit.source.h = srcH;
+         blit.destination.texture = swapchain;
+         blit.destination.x = static_cast<Uint32>(where.x);
+         blit.destination.y = static_cast<Uint32>(where.y);
+-        blit.destination.w = static_cast<Uint32>(where.w);
+-        blit.destination.h = static_cast<Uint32>(where.h);
++        blit.destination.w = dstW;
++        blit.destination.h = dstH;
+         blit.load_op = SDL_GPU_LOADOP_LOAD;
+-        blit.filter = SDL_GPU_FILTER_LINEAR;
++        // Point sampling for Integer (0) and Fit nearest (2); linear for Sharp-bilinear pass 2 (1), Smooth (3), and overlay
++        blit.filter = (!overlay && (m_scaling == 0 || m_scaling == 2)) ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
+         SDL_BlitGPUTexture(cmd, &blit);
+     }
+     DrawWindowLayer(cmd, window, swapchain);
+diff --git a/video/gpu.h b/video/gpu.h
+index 701de99..c445059 100644
+--- a/video/gpu.h
++++ b/video/gpu.h
+@@ -15,9 +15,9 @@
+ namespace satrecomp::video {
+ 
+ // Where in a `width` x `height` window a picture `columns` x `lines` goes (the Display page, Gpu::SetFit):
+-// `aspect` its own shape (4:3, or wider in widescreen); `scaling` 0 as large as fits, 1 as tall as a whole
+-// number of its lines (a field's, for an interlaced picture), 2 as 0; `shape` 0 its own, 1 square pixels, 2 the
+-// whole window
++// `aspect` its own shape (4:3, or wider in widescreen); `scaling` 0 integer (whole multiples of the picture's
++// lines, centred), 1 fit-height with sharp-bilinear, 2 fit-height with nearest-neighbour, 3 smooth (bilinear);
++// `shape` 0 its own (4:3 / NTSC), 1 square pixels (1:1), 2 fill (stretch to window, off by default)
+ SDL_FRect FitPicture(int width, int height, float columns, float lines, float aspect, int scaling, int shape);
+ 
+ // The GPU device (Vulkan or Metal), without the optional features SDL asks for unless told not to, none of which the
+@@ -64,14 +64,17 @@ public:
+     bool Read(std::vector<uint32_t> &pixels);
+     // The VDP1 framebuffer on display as drawn here (its 16-bit values), for tests
+     bool ReadSprites(std::vector<uint16_t> &words, uint32_t &width, uint32_t &height);
+-    // How Present fits the picture to the window (the Display page, port/present.h): `scaling` 0 sharp (as large
+-    // as fits, drawn at that size), 1 whole pixels (as tall as a whole number of the picture's lines fits), 2
+-    // smooth (with a fixed resolution: drawn at it and softened up to the size); `shape` 0 the picture's own
+-    // (4:3, or wider in widescreen), 1 square pixels, 2 the whole window
++    // How Present fits the picture to the window (the Display page): `scaling` 0 integer (nearest), 1 fit
++    // sharp-bilinear, 2 fit nearest, 3 smooth (bilinear); `shape` 0 4:3 (or widescreen), 1 square pixels, 2 fill
+     void SetFit(int scaling, int shape) {
+         m_scaling = scaling;
+         m_shape = shape;
+     }
++    // Optional enhancement (off by default): draw VDP1 scaled/rotated sprites and VDP2 zoomed planes at
++    // output resolution using point-sampled original texels. When off, render at native resolution first.
++    void SetHighRes(bool highRes) {
++        m_highRes = highRes;
++    }
+     // The picture drawn at the Saturn's own size (its lines and columns, wider in widescreen), whatever the
+     // window: for a shader, which draws it up to the window itself (port/shading.h)
+     void SetNative(bool native) {
+@@ -145,6 +148,8 @@ private:
+     SDL_GPUTexture *m_vram2 = nullptr, *m_floorLines = nullptr; // for the rotation screen drawn here
+     SDL_GPUTexture *m_layers[5] = {};
+     SDL_GPUTexture *m_output = nullptr;
++    SDL_GPUTexture *m_sharpTex = nullptr; // integer-prescaled intermediate for 2-pass sharp-bilinear presentation
++    uint32_t m_sharpWidth = 0, m_sharpHeight = 0;
+     SDL_GPUBuffer *m_vertices = nullptr;
+     SDL_GPUTransferBuffer *m_transfer = nullptr, *m_download = nullptr;
+     uint32_t m_vertexCapacity = 0, m_transferCapacity = 0, m_downloadCapacity = 0;
+@@ -154,6 +159,7 @@ private:
+     float m_aspect = 4.0f / 3.0f;
+     int m_scaling = 0, m_shape = 0;
+     bool m_native = false;
++    bool m_highRes = false;
+     SDL_GPUTexture *m_overlay = nullptr;
+     uint32_t m_overlayWidth = 0, m_overlayHeight = 0;
+     bool m_overlayShown = false;

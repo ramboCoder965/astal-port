@@ -1135,6 +1135,42 @@ Graphics fix category: `Performance` (opt-in presentation-rate interpolation abo
   - MinGW-w64 Windows cross-build (`build/astal-windows/astal.exe`) compiled cleanly with zero warnings; headless/muted Wine smoke test (`boot.txt` 900f) confirmed `--list-features` (`frame_rate`, `vsync`), bit-for-bit identical Wine `120` vs `60` hashes, and exact Wine-vs-Linux `120` hash parity.
   - Human visual/playtest check logged in `docs/HUMAN_CHECKS.md`.
 
+## Milestone 5 — Resolution up to 4K, Unaltered Pixels & Fullscreen Modes
+
+Graphics fix category: `Renderer parity` / `Hardware accuracy` (default output is unaltered native Saturn pixels scaled by integer multiples with point sampling; optional high-res VDP1/VDP2 enhancement and non-integer scaling modes default to off).
+
+### 1. Native-Pixel Default, Scaling Modes & Aspect Ratio (`tools/patches/satrecomp-zz-resolution-scaling.patch`)
+
+- **Default unaltered-pixel pipeline (`video/gpu.{h,cpp}`, `port/main.cpp`, `port/frontend_sdl.cpp`)**:
+  - Updated `display_scaling` choices to `Integer` (default `0`), `Fit (sharp-bilinear)` (`1`), `Fit (nearest)` (`2`), and `Smooth` (`3`).
+  - Updated `display_shape` choices to `4:3` (default `0`, NTSC aspect ratio), `Square pixels` (`1`, exact `NxN` integer pixel blocks), and `Fill` (`2`, stretch off by default).
+  - Updated `FitPicture()` in `video/gpu.cpp` so `Integer` scaling computes the largest whole multiple of native lines (`224`) that fits in both dimensions, centred:
+    - `1080p` (`1920x1080`): `4x = 896` lines (`1280x896` Square pixels, `1195x896` 4:3 NTSC).
+    - `1440p` (`2560x1440`): `6x = 1344` lines (`1920x1344` Square pixels, `1792x1344` 4:3 NTSC).
+    - `2160p` (`3840x2160`): `9x = 2016` lines (`2880x2016` Square pixels, `2688x2016` 4:3 NTSC, with small top/bottom bars).
+  - Updated `Gpu::Present()` and `showSoftware()` (SDL_Renderer) to use point sampling (`SDL_GPU_FILTER_NEAREST` / `SDL_SCALEMODE_NEAREST`) for `Integer` and `Fit (nearest)`, 2-pass sharp-bilinear (Pass 1: exact integer `NEAREST` prescale into `m_sharpTex`/`sharpTexture`; Pass 2: `LINEAR` fit-height blit) for `Fit (sharp-bilinear)`, and `LINEAR` for `Smooth`.
+- **Optional High-Res VDP1/VDP2 Enhancement (`high_res_sprites`, default `Off`)**:
+  - Added `"high_res_sprites"` (`"High-res sprites & zoom (enhancement)"`, `Off|On`, default `Off`) and `Gpu::SetHighRes(bool)`.
+  - When `Off` (default), `Gpu::SizeFor()` renders at native Saturn resolution (`320x224`) with `internalScale = 1` before point-sampled presentation. When `On`, scaled/rotated VDP1 sprites and zoomed VDP2 planes render directly at output resolution using point-sampled original texels.
+- **Windowed, Borderless & Exclusive Fullscreen + Display Resolution List**:
+  - Added `"display_mode"` (`Windowed` | `Borderless fullscreen` | `Exclusive fullscreen`, default `Windowed`) and `"fullscreen_res"` (`Desktop` | `1920x1080` | `2560x1440` | `3840x2160`, dynamically appended with unique `WxH` modes from `SDL_GetFullscreenDisplayModes(SDL_GetPrimaryDisplay())` at startup).
+  - Wired `SDL_GetClosestFullscreenDisplayMode()` + `SDL_SetWindowFullscreenMode()` + `SDL_SetWindowFullscreen()` for live switching and `F11` / `Alt+Enter` toggling.
+  - Exported all Milestone 5 `satrecomp` changes to `tools/patches/satrecomp-zz-resolution-scaling.patch` (`469` lines; verified forward-apply on patched base and reverse-apply on `third_party/eval/satrecomp`).
+
+### 2. Milestone 5 Verification Results
+
+- **Runtime & Fit-Rect Unit Tests (`tests/runtime_video.cpp`, `python3 tools/check_runtime.py --test all`)**:
+  - `runtime_cd`: PASS.
+  - `runtime_video`: **`9/9` tests passed (`gpu=yes`)**, including `testIntegerScalingAndFitRects` verifying `1080p`/`1440p`/`2160p` `FitPicture()` rects across `Integer`, `Square pixels`, `4:3`, `Fit (sharp-bilinear)`, and `Fill`, plus synthetic GPU `1x` / `4x` / `9x` exact integer-scale downsampling (`0` differing pixels) and `SetScale(4)` high-res rendering.
+- **Real-Game `1x` / `4x` / `9x` Integer-Scale Acceptance (`work/astal/m5-accept-scales/`)**:
+  - Verified across 6 Astal scenes (`apt @700`, `r11 @2400`, `r12 @2400`, `r22 @2400`, `r31 @2400`, `r64 @2400`) in GPU Vulkan mode (`--internal-scale 1`): `1x` (`320x224`), `4x` (`1280x896`), and `9x` (`2880x2016`) produce **100% uniform `NxN` pixel blocks** and downsampling by `4x` and `9x` reproduces the `1x` native frame with **`0` differing pixels** on all 6 scenes.
+- **Regression Suites & Cross-Platform Windows/Wine**:
+  - `python3 -m unittest discover -s tools -p 'test_*.py'`: `40/40` PASS.
+  - `python3 tools/check_gpu_parity.py --suite core`: `4/4` PASS (`work/astal/gpu-parity-avpt6hyb/report.json`).
+  - `python3 tools/check_ref_parity.py --suite core`: `7/7` stages (`29/29` checkpoints) PASS (`work/astal/ref-parity-qf0ck66p/report.json`).
+  - MinGW-w64 Windows cross-build (`build/astal-windows/astal.exe`) compiled cleanly with zero warnings; headless/muted Wine smoke test (`boot.txt` 900f) confirmed all Display options in `--list-features` and exact Wine-vs-Linux hash parity.
+  - Human visual/playtest check logged in `docs/HUMAN_CHECKS.md`.
+
 
 
 
