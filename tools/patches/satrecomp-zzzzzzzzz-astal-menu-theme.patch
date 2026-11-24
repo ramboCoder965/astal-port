@@ -1,0 +1,292 @@
+diff --git a/port/main.cpp b/port/main.cpp
+index d4aee8f..bf0fff7 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -136,37 +136,41 @@ bool Movie::Save(const std::string &path) const {
+ static void RegisterPortFeatures() {
+     satrecomp::Game &game = satrecomp::TheGame();
+     game.features.push_back({"run_ahead", "Game", "Run-ahead",
+-                             "Shows the game a frame or two further on than it is, so that what you press is seen sooner (input lag "
+-                             "taken away). The game runs exactly as without it; it takes two or three times the processor.",
++                             "Reduces input latency by simulating 1 or 2 frames ahead before displaying the result. "
++                             "Game logic is unchanged, but CPU usage increases 2x-3x. Off (default) uses lowest CPU.",
+                              0, {"Off", "1 frame", "2 frames"}});
+     game.features.push_back({"widescreen", "Display", "Widescreen",
+-                             "4:3 (default): original 4:3 view. 16:9: wider view at the same pixel scale (about 398x224). "
+-                             "16:10: moderately wider view (about 358x224). Cutscenes, menus, and single-screen rooms stay 4:3.",
++                             "Shows more of the stage on the left and right at the same pixel scale without stretching. "
++                             "4:3 (default): original 320x224 Saturn view. 16:9 (~398x224) and 16:10 (~358x224, great "
++                             "for Steam Deck): widens all 10 scrolling action stages with edge-anchored HUD; boss arenas, "
++                             "menus, logos, and cutscenes stay 4:3 with clean black sidebars.",
+                              satrecomp::kFeatureFirstPage, {"4:3", "16:9", "16:10"}});
+-    // (the Display page: how the picture is fitted to the window, video/gpu.h SetFit; default is native pixels
+-    // with exact integer scaling and point sampling, centred)
+     game.features.push_back({"display_scaling", "Display", "Scaling",
+-                             "Integer (default): whole multiple of the Saturn's lines with point sampling, centred "
+-                             "(at 2160p: 9x = 2016 lines with small bars). Fit (sharp-bilinear): fills display height "
+-                             "with crisp pixel interiors and no uneven pixel widths. Fit (nearest): fills height with "
+-                             "point sampling. Smooth: bilinear filtering.",
++                             "Controls how the 320x224 Saturn picture is enlarged to your monitor. Integer (default): "
++                             "scales by exact whole multiples (4x at 1080p, 9x at 4K) with point sampling and black "
++                             "bars for zero blur or shimmer. Fit (sharp-bilinear): fills screen height with crisp pixel "
++                             "interiors and even pixel widths. Fit (nearest): fills height with raw nearest-neighbor. "
++                             "Smooth: soft bilinear filter.",
+                              0, {"Integer", "Fit (sharp-bilinear)", "Fit (nearest)", "Smooth"}});
+     game.features.push_back({"display_shape", "Display", "Picture shape",
+-                             "4:3: NTSC television aspect ratio (16:9 in widescreen). Square pixels: 1:1 pixel aspect "
+-                             "ratio (exact NxN integer blocks). Fill: stretch to the whole window (off by default).",
++                             "Controls pixel proportions. 4:3 (default): authentic NTSC CRT TV proportions where Saturn "
++                             "pixels are slightly wider than tall (or true 16:9 / 16:10 in widescreen). Square pixels: "
++                             "forces exact 1:1 square pixels (slightly narrower picture, ideal for exact NxN pixel "
++                             "grids). Fill: stretches the picture to fill the entire window (distorts aspect ratio).",
+                              0, {"4:3", "Square pixels", "Fill"}});
+-    game.features.push_back({"high_res_sprites", "Display", "High-res sprites & zoom (enhancement)",
+-                             "Off (default): render at native Saturn resolution with unaltered original pixels. "
+-                             "On (enhancement): draw scaled/rotated VDP1 sprites and zoomed VDP2 planes directly at "
+-                             "output resolution using point-sampled original texels for cleaner edges.",
++    game.features.push_back({"high_res_sprites", "Display", "High-res sprites & zoom",
++                             "Off (default): renders at native 320x224 Saturn resolution (100% original pixels). "
++                             "On (enhancement): draws scaled/rotated VDP1 sprites and zoomed VDP2 backgrounds directly "
++                             "at your output resolution using point-sampled original textures for cleaner diagonal edges.",
+                              0, {"Off", "On"}});
+     game.features.push_back({"display_mode", "Display", "Display mode",
+-                             "Windowed (default), Borderless fullscreen (desktop resolution), or Exclusive fullscreen "
+-                             "(uses Fullscreen resolution). F11 or Alt+Enter toggles fullscreen.",
++                             "Windowed (default): resizable desktop window. Borderless fullscreen: fills your monitor "
++                             "at desktop resolution for instant Alt-Tab. Exclusive fullscreen: switches the monitor to "
++                             "the Fullscreen resolution below. Press F11 or Alt+Enter anytime to toggle fullscreen.",
+                              0, {"Windowed", "Borderless fullscreen", "Exclusive fullscreen"}});
+     game.features.push_back({"fullscreen_res", "Display", "Fullscreen resolution",
+-                             "Resolution used in Exclusive fullscreen mode (Desktop uses the display's native mode; "
+-                             "additional modes reported by the display are listed at runtime).",
++                             "Display resolution used only in Exclusive fullscreen mode. Desktop uses your monitor's "
++                             "current resolution; additional modes reported by your display are listed automatically.",
+                              0, {"Desktop", "1920x1080", "2560x1440", "3840x2160"}});
+     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
+     // made with librashader by tools/librashader.sh)
+diff --git a/recomp-common/menu.cpp b/recomp-common/menu.cpp
+index faf656a..a1c59b2 100644
+--- a/recomp-common/menu.cpp
++++ b/recomp-common/menu.cpp
+@@ -512,62 +512,108 @@ void Menu::Draw(uint32_t *pixels, int width, int height) const {
+     const float panelHeight = pad + 16 * d + 6 * d + shown * rowHeight + dividers * kDivider * d + 8 * d + descriptionLines * kLineHeight * d + 4 * d + hintLines * kLineHeight * d + pad;
+     const float px = (width - panelWidth) / 2, py = (height - panelHeight) / 2;
+ 
+-    canvas.Fill(0, 0, static_cast<float>(width), static_cast<float>(height), {0, 0, 0, 150});
+-    canvas.Fill(px, py, panelWidth, panelHeight, {20, 22, 30, 255}); // (opaque: the game's own text would show through)
++    // Astal Options-screen palette: deep obsidian panel, crisp silver-white bevel border,
++    // embossed gold-to-amber typography, indigo shadow on selected row, and magenta crystal pointer.
++    static constexpr Color kGoldTop{255, 246, 130, 255}, kGoldBot{244, 152, 22, 255};
++    static constexpr Color kBronzeTop{224, 156, 48, 255}, kBronzeBot{152, 74, 18, 255};
++    static constexpr Color kDimTop{152, 118, 72, 255}, kDimBot{104, 74, 40, 255};
++    static constexpr Color kOnTop{255, 244, 160, 255}, kOnBot{238, 178, 48, 255};
++    static constexpr Color kIvoryTop{242, 234, 214, 255}, kIvoryBot{214, 200, 174, 255};
++    static constexpr Color kHintTop{178, 186, 212, 255}, kHintBot{136, 148, 182, 255};
++    static constexpr Color kShadowDark{0, 0, 0, 230}, kShadowBlue{22, 34, 126, 245};
+ 
++    // Dim backdrop + drop shadow + Astal black crystal box with crisp silver-white bevel border
++    canvas.Fill(0, 0, static_cast<float>(width), static_cast<float>(height), {2, 4, 14, 165});
++    const float border = std::max(1.0f, d);
++    canvas.Fill(px + 2 * border, py + 2 * border, panelWidth, panelHeight, {0, 0, 0, 190});
++    canvas.Fill(px - border, py - border, panelWidth + 2 * border, panelHeight + 2 * border, {236, 240, 255, 255});
++    canvas.Fill(px, py, panelWidth, panelHeight, {96, 112, 148, 255});
++    canvas.Fill(px + border, py + border, panelWidth - 2 * border, panelHeight - 2 * border, {4, 5, 11, 255});
++
++    // Helper: faceted magenta crystal pointer matching Astal's Options cursor
++    auto drawCrystalCursor = [&](float cx, float cy, float size) {
++        const int h = std::max(5, static_cast<int>(size));
++        const int half = h / 2;
++        for (int row = 0; row < h; row++) {
++            const int dist = std::abs(row - half);
++            const float span = std::max(1.0f, (static_cast<float>(half - dist + 1) / static_cast<float>(half + 1)) * size);
++            canvas.Fill(cx + 1.0f, cy + row + 1.0f, span, 1.0f, {48, 10, 68, 220});
++            const Color facet = (row < half) ? Color{255, 152, 255, 255}
++                              : (row == half) ? Color{226, 98, 236, 255}
++                                              : Color{176, 54, 196, 255};
++            canvas.Fill(cx, cy + row, span, 1.0f, facet);
++        }
++    };
++
++    const float cursorPad = 9 * d;
+     const float x = px + pad;
++    const float rowX = x + cursorPad;
++    const float rowInner = std::max(inner - cursorPad, 16 * d);
+     float y = py + pad;
+-    canvas.Text(x, y, 2 * d, 0, white, Tr(m_page.empty() ? "Menu" : m_page.c_str()));
++    const std::string heading = Tr(m_page.empty() ? "ASTAL OPTIONS" : m_page.c_str());
++    const float headW = TextWidth(heading.c_str(), 2 * d);
++    const float headX = px + std::max(pad, (panelWidth - headW) / 2.0f);
++    canvas.TextStyled(headX, y, 2 * d, 0, kGoldTop, kGoldBot, kShadowBlue, heading.c_str(), true);
+     if (shown < m_rows.size()) {
+         const std::string place = i18n::TrFormat("{} of {}", {std::to_string(m_selected + 1), std::to_string(m_rows.size())});
+-        canvas.Text(x + inner - TextWidth(place.c_str(), d), y + 4 * d, d, 0, dim, place.c_str());
++        canvas.TextStyled(x + inner - TextWidth(place.c_str(), d), y + 4 * d, d, 0, kHintTop, kHintBot, kShadowDark, place.c_str(), false);
+     }
++    canvas.Fill(x, y + 16 * d + 2 * d, inner, std::max(1.0f, d * 0.75f), {196, 138, 42, 160});
+     y += 16 * d + 6 * d;
+     std::string description;
+     for (size_t i = first; i < first + shown; i++, y += rowHeight) {
+         const bool selected = static_cast<int>(i) == m_selected;
+         if (m_rows[i].divider && i > first) {
+-            canvas.Fill(x, y + (kDivider * d - d) / 2, inner, d, {255, 255, 255, 70});
++            canvas.Fill(x, y + (kDivider * d - d) / 2, inner, std::max(1.0f, d * 0.75f), {180, 128, 48, 100});
+             y += kDivider * d;
+         }
+         if (selected) {
+-            canvas.Fill(px + pad / 2, y, panelWidth - pad, rowHeight, {255, 255, 255, 40});
++            canvas.Fill(px + pad / 2, y, panelWidth - pad, rowHeight, {42, 26, 86, 125});
++            drawCrystalCursor(x, y + (rowHeight - 10 * d) / 2, 10 * d);
+         }
+         std::string title, value, rowDescription;
+         Color valueColor = white;
+         Describe(m_rows[i], title, value, valueColor, rowDescription);
+         const float ty = y + (rowHeight - 14 * d) / 2;
+-        // (a title too long for the panel even at the smallest dot, the window very narrow: in the small letters)
+-        const float titleDot = TextWidth(title.c_str(), 2 * d) <= inner ? 2 * d : d;
+-        canvas.Text(x, titleDot < 2 * d ? ty + 4 * d : ty, titleDot, 0, white, title.c_str());
++        const float titleDot = TextWidth(title.c_str(), 2 * d) <= rowInner ? 2 * d : d;
++        const Color tTop = selected ? kGoldTop : kBronzeTop;
++        const Color tBot = selected ? kGoldBot : kBronzeBot;
++        const Color tSh = selected ? kShadowBlue : kShadowDark;
++        canvas.TextStyled(rowX, titleDot < 2 * d ? ty + 4 * d : ty, titleDot, 0, tTop, tBot, tSh, title.c_str(), titleDot >= 2 * d);
+         if (!value.empty()) {
+-            // (a value too long for the room beside the title: in the small letters, and cut short if even
+-            // those do not fit)
+-            const float room = inner - TextWidth(title.c_str(), titleDot) - 6 * d;
+-            if (TextWidth(value.c_str(), 2 * d) <= room) {
+-                canvas.Text(x + inner - TextWidth(value.c_str(), 2 * d), ty, 2 * d, 0, valueColor, value.c_str());
++            const bool isOn = (valueColor.g > valueColor.r);
++            const Color vTop = selected ? kGoldTop : (isOn ? kOnTop : kDimTop);
++            const Color vBot = selected ? kGoldBot : (isOn ? kOnBot : kDimBot);
++            const float avail = rowInner - TextWidth(title.c_str(), titleDot) - 6 * d;
++            if (TextWidth(value.c_str(), 2 * d) <= avail) {
++                canvas.TextStyled(rowX + rowInner - TextWidth(value.c_str(), 2 * d), ty, 2 * d, 0, vTop, vBot, tSh, value.c_str(), true);
+             } else {
+                 std::string small = value;
+-                if (TextWidth(small.c_str(), d) > room) {
+-                    while (small.size() > 1 && TextWidth((small + "..").c_str(), d) > room) {
++                if (TextWidth(small.c_str(), d) > avail) {
++                    while (small.size() > 1 && TextWidth((small + "..").c_str(), d) > avail) {
+                         small.pop_back();
+                         while (small.size() > 1 && (static_cast<unsigned char>(small.back()) & 0xC0) == 0x80) {
+-                            small.pop_back(); // (the whole of a character of several bytes)
++                            small.pop_back();
+                         }
+                     }
+                     small += "..";
+                 }
+-                canvas.Text(x + inner - TextWidth(small.c_str(), d), ty + 4 * d, d, 0, valueColor, small.c_str());
++                canvas.TextStyled(rowX + rowInner - TextWidth(small.c_str(), d), ty + 4 * d, d, 0, vTop, vBot, tSh, small.c_str(), false);
+             }
+         }
+         if (selected) {
+             description = rowDescription;
+         }
+     }
++    canvas.Fill(x, y + 3 * d, inner, std::max(1.0f, d * 0.75f), {164, 174, 210, 120});
+     y += 8 * d;
+-    canvas.Text(x, y, d, inner, note.empty() ? dim : white, note.empty() ? description.c_str() : note.c_str());
++    canvas.TextStyled(x, y, d, inner,
++                      note.empty() ? kIvoryTop : kGoldTop,
++                      note.empty() ? kIvoryBot : kGoldBot,
++                      kShadowDark,
++                      note.empty() ? description.c_str() : note.c_str(), false);
+     y += descriptionLines * kLineHeight * d + 4 * d;
+-    canvas.Text(x, y, d, inner, dim, hint.c_str());
++    canvas.TextStyled(x, y, d, inner, kHintTop, kHintBot, kShadowDark, hint.c_str(), false);
+ }
+ 
+ } // namespace recomp
+diff --git a/recomp-common/text.h b/recomp-common/text.h
+index 3403258..e5295f8 100644
+--- a/recomp-common/text.h
++++ b/recomp-common/text.h
+@@ -218,6 +218,67 @@ struct Canvas {
+             }
+         }
+     }
++    // Astal-inspired embossed gradient text: draws a dark drop shadow and a vertical top->bottom colour gradient
++    // across each glyph row (optional subtle serif accent on capital stems when dot >= 2).
++    void CharsStyled(float x, float y, float dot, const char *s, size_t n, Color top, Color bottom, Color shadow,
++                     bool serifAccent = false) const {
++        for (size_t at = 0, bytes = 0; at < n; at += bytes, x += kCharWidth * dot) {
++            const uint32_t cp = Decode(s + at, n - at, bytes);
++            const Glyph glyph = GlyphOf(cp);
++            const float sh = std::max(1.0f, dot * 0.75f);
++            // Pass 1: drop shadow (+sh, +sh) and subtle outline on large serif display text
++            for (int col = 0; col < 5; col++) {
++                for (int row = 0; row < 8; row++) {
++                    if (glyph.columns[col] & (1 << row)) {
++                        Fill(x + col * dot + sh, y + row * dot + sh, dot, dot, shadow);
++                        if (serifAccent && dot >= 2.0f) {
++                            Fill(x + col * dot - 1.0f, y + row * dot, dot, dot, {shadow.r, shadow.g, shadow.b, static_cast<uint8_t>(shadow.a / 2)});
++                        }
++                    }
++                }
++                for (int row = 0; row < 2; row++) {
++                    if (glyph.over[col] & (1 << row)) {
++                        Fill(x + col * dot + sh, y + (row - 2) * dot + sh, dot, dot, shadow);
++                    }
++                }
++            }
++            // Pass 2: vertical metallic gradient fill
++            for (int row = 0; row < 8; row++) {
++                const float t = static_cast<float>(row) / 6.0f;
++                const float u = std::clamp(t, 0.0f, 1.0f);
++                const Color rc{
++                    static_cast<uint8_t>(top.r + (bottom.r - top.r) * u),
++                    static_cast<uint8_t>(top.g + (bottom.g - top.g) * u),
++                    static_cast<uint8_t>(top.b + (bottom.b - top.b) * u),
++                    top.a,
++                };
++                for (int col = 0; col < 5; col++) {
++                    if (glyph.columns[col] & (1 << row)) {
++                        Fill(x + col * dot, y + row * dot, dot, dot, rc);
++                    }
++                }
++            }
++            for (int col = 0; col < 5; col++) {
++                for (int row = 0; row < 2; row++) {
++                    if (glyph.over[col] & (1 << row)) {
++                        Fill(x + col * dot, y + (row - 2) * dot, dot, dot, top);
++                    }
++                }
++            }
++            // Subtle serif flare at top-left / bottom-right of capitals on large Astal display text
++            if (serifAccent && dot >= 2.0f && cp >= 'A' && cp <= 'Z') {
++                const float flare = std::max(1.0f, dot * 0.5f);
++                if (glyph.columns[0] & 0x01) {
++                    Fill(x - flare, y, flare, flare, top);
++                }
++                if (glyph.columns[4] & 0x40) {
++                    Fill(x + 5 * dot, y + 6 * dot + dot - flare, flare, flare, bottom);
++                }
++            }
++        }
++    }
++    int TextStyled(float x, float y, float dot, float maxWidth, Color top, Color bottom, Color shadow,
++                   const char *s, bool serifAccent = false) const;
+     // Text in lines of at most maxWidth, broken at spaces (0: one line); the lines drawn
+     int Text(float x, float y, float dot, float maxWidth, Color c, const char *s) const;
+ };
+@@ -247,6 +308,20 @@ inline size_t PerLine(const char *s, float dot, float maxWidth) {
+     return std::max<size_t>(perLine, 1);
+ }
+ 
++inline int Canvas::TextStyled(float x, float y, float dot, float maxWidth, Color top, Color bottom, Color shadow,
++                              const char *s, bool serifAccent) const {
++    const size_t perLine = PerLine(s, dot, maxWidth);
++    int lines = 0;
++    while (*s) {
++        size_t next = 0;
++        const size_t n = NextLine(s, perLine, next);
++        CharsStyled(x, y + lines * kLineHeight * dot, dot, s, n, top, bottom, shadow, serifAccent);
++        lines++;
++        s += next;
++    }
++    return lines;
++}
++
+ inline int Canvas::Text(float x, float y, float dot, float maxWidth, Color c, const char *s) const {
+     const size_t perLine = PerLine(s, dot, maxWidth);
+     int lines = 0;

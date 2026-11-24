@@ -26,6 +26,9 @@ bool g_skipLogosTriggered = false;
 bool g_debugWasEnabled = false;
 bool g_unlockWasEnabled = false;
 bool g_jpWasEnabled = false;
+int g_prevExtraLivesChoice = 0;
+bool g_extraLivesWasEnabled = false;
+bool g_extraLivesAppliedForRun = false;
 bool g_registered = false;
 
 // Widescreen runtime hook tracking (zero writes when widescreen is off).
@@ -385,6 +388,9 @@ void OnState(satrecomp::Archive &ar) {
     ar.Pod(g_debugWasEnabled);
     ar.Pod(g_unlockWasEnabled);
     ar.Pod(g_jpWasEnabled);
+    ar.Pod(g_prevExtraLivesChoice);
+    ar.Pod(g_extraLivesWasEnabled);
+    ar.Pod(g_extraLivesAppliedForRun);
     astal::VisualTestOnState(ar);
 }
 
@@ -408,8 +414,9 @@ void OnFrame() {
     const bool debugOn = satrecomp::FeatureOn("debug_display");
     const bool unlockOn = satrecomp::FeatureOn("unlock_stage_select");
     const bool jpOn = satrecomp::FeatureOn("jp_difficulty");
-    const bool anyEnabled = altTitleOn || vhsLogoOn || skipLogosOn || debugOn || unlockOn || jpOn;
-    if (!anyEnabled && !g_debugWasEnabled && !g_unlockWasEnabled && !g_jpWasEnabled) {
+    const int extraLivesChoice = satrecomp::FeatureValue("extra_lives");
+    const bool anyEnabled = altTitleOn || vhsLogoOn || skipLogosOn || debugOn || unlockOn || jpOn || (extraLivesChoice > 0);
+    if (!anyEnabled && !g_debugWasEnabled && !g_unlockWasEnabled && !g_jpWasEnabled && !g_extraLivesWasEnabled) {
         g_prevMode = mode;
         return;
     }
@@ -497,6 +504,29 @@ void OnFrame() {
         g_jpWasEnabled = false;
     }
 
+    // Extra starting lives (5..25): overrides the USA/Options cap of 5 lives without freezing life loss.
+    if ((mode != 5 && mode != 6) || modeState < 2) {
+        g_extraLivesAppliedForRun = false;
+    }
+    if (extraLivesChoice > 0) {
+        const uint8_t targetLives = static_cast<uint8_t>(std::clamp(4 + extraLivesChoice, 5, 25));
+        satrecomp::SetRam32(astal::kLivesSettingLong, static_cast<uint32_t>(targetLives));
+        if ((mode == 5 || mode == 6) && modeState >= 2) {
+            uint8_t *lives = satrecomp::Ram(astal::kReserveLivesByte);
+            const bool raisedLive = (extraLivesChoice != g_prevExtraLivesChoice);
+            if (lives && (!g_extraLivesAppliedForRun || raisedLive)) {
+                *lives = targetLives;
+                g_extraLivesAppliedForRun = true;
+            }
+        }
+        g_extraLivesWasEnabled = true;
+    } else if (g_extraLivesWasEnabled) {
+        satrecomp::SetRam32(astal::kLivesSettingLong, 3u);
+        g_extraLivesWasEnabled = false;
+        g_extraLivesAppliedForRun = false;
+    }
+    g_prevExtraLivesChoice = extraLivesChoice;
+
     g_prevMode = mode;
 }
 
@@ -513,42 +543,50 @@ void satrecomp::RegisterGame() {
         "alt_title",
         "Extras",
         "Alternate title screen",
-        "Boot to the unused TIT.BIN title screen with stage select and extended sound test.",
+        "Boots into Astal's unused developer title screen (TIT.BIN) with a full stage/boss/cutscene selector and extended sound test.",
         0,
     });
     game.features.push_back({
         "vhs_logo",
         "Extras",
         "Alternate VHS Sega logo",
-        "Show the unused VHS-style Sega logo (LOG.BIN) on startup.",
+        "Plays the unused VHS-style Sega logo animation (LOG.BIN) on startup instead of skipping straight to the opening.",
         0,
     });
     game.features.push_back({
         "debug_display",
         "Extras",
         "Developer debug display",
-        "Enable the resident debug text and VBlank/HCNT CPU bar.",
+        "Toggles the game's built-in developer debug text and VBlank/HCNT CPU usage bar live during gameplay.",
         0,
     });
     game.features.push_back({
         "unlock_stage_select",
         "Extras",
         "Unlock Secret Mode and Stage Select",
-        "Unlock Secret Mode and Stage Select on the title screen without entering the two-controller codes.",
+        "Unlocks Secret Mode (99 lives, hidden sound test tracks) and Stage Select on the title screen without entering the two-controller button codes.",
         0,
     });
     game.features.push_back({
         "jp_difficulty",
         "Extras",
         "Japanese difficulty",
-        "Use the Japanese release's 5 life points and unlimited continues instead of the USA 3 HP and 1 continue limit.",
+        "Uses the Japanese Saturn release's gentler balance: 5 life points (apples) and unlimited continues instead of the USA release's 3 life points and 1 continue.",
         0,
+    });
+    game.features.push_back({
+        "extra_lives",
+        "Extras",
+        "Starting lives (5-25)",
+        "Increases starting reserve lives beyond the original Options maximum of 5, up to 25 lives. Default (Off) keeps the original 3 lives. Takes effect on new game or immediately when raised mid-stage without freezing life loss.",
+        0,
+        {"Default", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"},
     });
     game.features.push_back({
         "skip_logos",
         "Extras",
         "Skip opening logos",
-        "Skip the opening artwork (APT.BIN) and soft-reset Sega logo (R91.BIN) straight to the title screen (next boot).",
+        "Skips the opening artwork (APT.BIN) and soft-reset Sega logo (R91.BIN) straight to the title screen (takes effect on next boot or soft reset).",
         0,
     });
     astal::RegisterVisualTest();
