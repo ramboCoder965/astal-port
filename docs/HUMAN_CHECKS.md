@@ -160,3 +160,12 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
 - **What to look for**:
   1. Confirm `--video d3d11` renders pixel-identically to `--video gpu` (D3D12) with smooth presentation, clean resizing/fullscreen switching, and working VSync toggle.
   2. Confirm no artifacts on HUD overlays, in-game pause menu, widescreen action stages, or pillarboxed boss arenas/cutscenes.
+
+## macOS Port & In-Game Settings Disc Installer Check
+
+- **In-game Settings Disc Installer (Linux, Windows, macOS)**:
+  1. Launch the port and open the overlay menu (`Esc` / `F1` / `Select + Start` / `L3`).
+  2. Navigate to **`Disc -> Run disc installer...`** and select an `Astal (USA) (1S)`, `(2S)`, or `(3S)` `.cue` or `.zip` file.
+  3. Confirm it verifies both tracks by SHA-256 (extracting `.zip` to `<user_data>/disc/Astal-USA-<pressing>/`), saves the verified path in `settings.ini`, and shows `"Installed Astal (USA) (<pressing>). Restart to use the new disc."`.
+- **macOS (`Astal.app`, Metal via SDL 3)** — note: the dev host is Linux, so macOS builds are compiled/packaged by GitHub Actions (`macos-14` job in `.github/workflows/ci.yml`) or locally on a Mac via `./tools/build_macos.sh && ./tools/package_macos.sh`:
+  1. Extract `astal-macos-arm64.zip` on a Mac (macOS 13.0+), open `Astal.app`, supply a `1S`/`2S`/`3S` `.cue` or `.zip` via the first-run picker, and confirm Metal rendering (`--video gpu`), audio, controller input, `~/Library/Application Support/Astal/settings.ini` persistence, and `Disc -> Run disc installer...`.

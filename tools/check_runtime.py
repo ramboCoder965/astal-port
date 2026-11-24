@@ -10,10 +10,11 @@ import subprocess
 def build_and_run(root, build, link, core, flags, output_index, source_name, exe_stem,
                   wine=None, wine_prefix=None, video_driver='dummy', extra_args=()):
     destination = build / (f'{exe_stem}.exe' if wine else exe_stem)
+    sdl_includes = [str(p) for p in (root / 'work/deps/SDL/include', root / 'work/deps/SDL-macos/include') if p.is_dir()]
     command = [link[0], *flags, '-std=c++20', '-DSATRECOMP_OWN_MACHINE',
                '-I' + str(root / 'third_party/eval/satrecomp/runtime'),
                '-I' + str(root / 'third_party/eval/satrecomp/port'),
-               '-I' + str(root / 'work/deps/SDL/include'),
+               *('-I' + inc for inc in sdl_includes),
                str(root / 'tests' / source_name), str(root / 'third_party/eval/satrecomp/runtime/no_blocks.cpp'),
                str(root / 'third_party/eval/satrecomp/runtime/no_game.cpp'),
                *core, '-o', str(destination), *link[output_index + 2:]]

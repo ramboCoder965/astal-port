@@ -1307,3 +1307,14 @@ Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at
   - `runtime_disc` `13/13` PASS (incl. `1S` CUE, `3S` CUE, `2S` Deflate ZIP streaming verify + extraction, unknown Track 2 / wrong Track 1 / bad extension rejection, and `settings.ini` caching).
   - `47/47` Python unit tests PASS.
   - Real disc verification & boot-to-gameplay: `build/astal-dev/astal --verify-disc` passes on `games/Astal (USA) (1S).zip`, `games/Astal (USA) (2S).zip`, and `versions/Astal (USA) (3S)/Astal (USA) (3S).cue`; booting `menu-start.txt` (`1,800` frames to Stage 1 gameplay) directly from both `1S.zip` and `2S.zip` extracts the tracks cleanly and produces the exact same `1800 7d65adf76b5b32b2` final hash (`218,973,713` recompiled blocks, `0` fallbacks) as `3S`.
+
+## macOS Port & In-Game Settings Disc Installer (2026-11-23)
+
+- **In-game Settings Disc Installer (all ports: Linux, Windows, macOS)** (`tools/patches/satrecomp-zzzzzzzz-macos-and-menu-installer.patch`):
+  - Added `Menu::Action::DiscInstaller` and a `Disc` settings page with `Run disc installer...` in `port/menu.{h,cpp}`.
+  - Factored `RunDiscPickerDialog` in `port/frontend_sdl.cpp` / `port/port.h` so both first-run setup and `Disc -> Run disc installer...` in the live overlay menu share the exact same `.cue`/`.zip` picker, two-track SHA-256 verifier (`1S`/`2S`/`3S`), zlib ZIP extractor, and `settings.ini` persistence.
+- **macOS port (`Metal` via SDL 3)**:
+  - Updated `DefaultUserDataDir()` in `port/main.cpp` to use `~/Library/Application Support/Astal` on `#elif defined(__APPLE__)`.
+  - Added `tools/build_macos.sh` (builds pinned SDL 3 or uses Homebrew SDL 3, links Metal via SDL 3, `CMAKE_OSX_DEPLOYMENT_TARGET=13.0`) and `tools/package_macos.sh` (creates self-contained `Astal.app` bundle with stripped `Contents/MacOS/astal`, bundled `Contents/Frameworks/libSDL3.0.dylib` via `install_name_tool`, docs, `licenses/`, `Info.plist`, ad-hoc `codesign`, zipped into `work/release/astal-macos-<arch>.zip`, scanned by `tools/package_check.py`).
+  - Added `build-macos` job (`runs-on: macos-14`) to `.github/workflows/ci.yml` and updated `tools/check_runtime.py` to include `work/deps/SDL-macos/include`.
+  - Note: Local dev host is Linux, so macOS execution is logged in `docs/HUMAN_CHECKS.md` for verification on real macOS hardware / GitHub Actions `macos-14`.

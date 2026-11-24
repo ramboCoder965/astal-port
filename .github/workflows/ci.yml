@@ -61,6 +61,37 @@ jobs:
             work/release/astal-windows-x86_64.zip
             work/release/SHA256SUMS.txt
 
+  build-macos:
+    name: macOS build (Metal / SDL 3) & Astal.app bundle
+    needs: python-and-hygiene
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install macOS build tools
+        run: brew install cmake ninja
+      - name: Fetch pinned toolkit & SDL3 revisions and apply patches
+        run: |
+          sh tools/setup_evaluation.sh || true
+          # Re-run patch check cleanly if setup_evaluation.sh built Linux SDL prefix
+          while IFS= read -r name || [ -n "$name" ]; do
+            case "$name" in ''|'#'*) continue ;; esac
+            patch="$(pwd)/tools/patches/$name"
+            git -C third_party/eval/satrecomp apply --check "$patch" 2>/dev/null && git -C third_party/eval/satrecomp apply "$patch" || git -C third_party/eval/satrecomp apply --reverse --check "$patch"
+          done < tools/patches/series
+      - name: Build macOS port & run C++ runtime tests
+        run: |
+          sh tools/build_macos.sh
+          python3 tools/check_runtime.py --build build/astal-macos --allow-no-gpu
+      - name: Package Astal.app bundle & verify zero game data
+        run: sh tools/package_macos.sh build/astal-macos work/release
+      - name: Upload macOS release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: astal-macos-release
+          path: |
+            work/release/astal-macos-*.zip
+            work/release/SHA256SUMS-macos-*.txt
+
   movie-suite:
     name: Full Linux & Wine movie check suite (self-hosted / disc-equipped runner)
     needs: build-and-package

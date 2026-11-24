@@ -1,0 +1,195 @@
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index 754487b..ff1c408 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -903,6 +903,13 @@ int RunWindowed(Port &port) {
+                         port.menu.SetControlsState(&g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
+                         port.menu.Refresh();
+                         port.menu.Note("Controls reset to defaults.");
++                    } else if (act == Menu::Action::DiscInstaller) {
++                        std::string newDisc, pressing;
++                        if (RunDiscPickerDialog(window, port.opt.settingsPath, newDisc, pressing, false)) {
++                            port.menu.Note("Installed Astal (USA) (" + pressing + "). Restart to use the new disc.");
++                        } else {
++                            port.menu.Note("Disc installer cancelled.");
++                        }
+                     } else {
+                         port.MenuAct(act);
+                     }
+@@ -1151,24 +1158,21 @@ int RunWindowed(Port &port) {
+     return 0;
+ }
+ 
+-bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDiscPath) {
++bool RunDiscPickerDialog(SDL_Window *win, const std::string &settingsPath,
++                         std::string &outDiscPath, std::string &outPressing, bool isFirstRun) {
+     outDiscPath.clear();
+-    const bool didInit = SDL_Init(SDL_INIT_VIDEO);
+-    if (!didInit) {
+-        fprintf(stderr, "Astal first-run setup requires a display or --disc <Astal (USA) (1S/2S/3S).cue|.zip>: %s\n", SDL_GetError());
+-        return false;
++    outPressing.clear();
++    if (isFirstRun) {
++        SDL_ShowSimpleMessageBox(
++            SDL_MESSAGEBOX_INFORMATION,
++            "Astal - First-Run Setup",
++            "Select your own Astal (USA) disc image (.cue or .zip).\n\n"
++            "Supported pressings: Astal (USA) (1S), (2S), and (3S).\n"
++            "Both Track 1 and Track 2 SHA-256 hashes will be verified.\n"
++            "If a .zip archive is selected, its disc tracks will be extracted to your user data folder.",
++            win);
+     }
+ 
+-    SDL_Window *win = SDL_CreateWindow("Astal - Select Disc Image", 640, 240, SDL_WINDOW_HIDDEN);
+-    SDL_ShowSimpleMessageBox(
+-        SDL_MESSAGEBOX_INFORMATION,
+-        "Astal - First-Run Setup",
+-        "Select your own Astal (USA) disc image (.cue or .zip).\n\n"
+-        "Supported pressings: Astal (USA) (1S), (2S), and (3S).\n"
+-        "Both Track 1 and Track 2 SHA-256 hashes will be verified.\n"
+-        "If a .zip archive is selected, its disc tracks will be extracted to your user data folder.",
+-        win);
+-
+     struct DialogState {
+         std::mutex mu;
+         bool done = false;
+@@ -1212,8 +1216,6 @@ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDisc
+         }
+ 
+         if (state.chosen.empty()) {
+-            if (win) SDL_DestroyWindow(win);
+-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+             return false;
+         }
+ 
+@@ -1225,15 +1227,14 @@ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDisc
+             const std::string resolved = verify.resolvedCuePath.empty() ? state.chosen : verify.resolvedCuePath;
+             SaveVerifiedDiscToSettings(settingsPath, resolved, verify);
+             outDiscPath = resolved;
+-            if (win) SDL_DestroyWindow(win);
+-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
++            outPressing = verify.pressing.empty() ? "3S" : verify.pressing;
+             return true;
+         }
+ 
+         fprintf(stderr, "Disc verification failed: %s\n", verify.reason.c_str());
+         const SDL_MessageBoxButtonData buttons[] = {
+             {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Choose Another"},
+-            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Quit"},
++            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, isFirstRun ? "Quit" : "Cancel"},
+         };
+         const std::string body = verify.reason + "\n\nSelected file:\n" + state.chosen;
+         const SDL_MessageBoxData box{
+@@ -1247,11 +1248,25 @@ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDisc
+         };
+         int buttonId = 0;
+         if (!SDL_ShowMessageBox(&box, &buttonId) || buttonId != 1) {
+-            if (win) SDL_DestroyWindow(win);
+-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+             return false;
+         }
+     }
+ }
+ 
++bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDiscPath) {
++    outDiscPath.clear();
++    const bool didInit = SDL_Init(SDL_INIT_VIDEO);
++    if (!didInit) {
++        fprintf(stderr, "Astal first-run setup requires a display or --disc <Astal (USA) (1S/2S/3S).cue|.zip>: %s\n", SDL_GetError());
++        return false;
++    }
++
++    SDL_Window *win = SDL_CreateWindow("Astal - Select Disc Image", 640, 240, SDL_WINDOW_HIDDEN);
++    std::string pressing;
++    const bool ok = RunDiscPickerDialog(win, settingsPath, outDiscPath, pressing, true);
++    if (win) SDL_DestroyWindow(win);
++    SDL_QuitSubSystem(SDL_INIT_VIDEO);
++    return ok;
++}
++
+ } // namespace port
+diff --git a/port/main.cpp b/port/main.cpp
+index 3441653..d4aee8f 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -40,6 +40,11 @@ std::filesystem::path DefaultUserDataDir() {
+         return std::filesystem::path(appdata) / "Astal";
+     }
+     return std::filesystem::path("Astal");
++#elif defined(__APPLE__)
++    if (const char *home = std::getenv("HOME"); home && *home) {
++        return std::filesystem::path(home) / "Library" / "Application Support" / "Astal";
++    }
++    return std::filesystem::path("Astal");
+ #else
+     if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+         return std::filesystem::path(xdg) / "astal";
+diff --git a/port/menu.cpp b/port/menu.cpp
+index 32a70d4..106128b 100644
+--- a/port/menu.cpp
++++ b/port/menu.cpp
+@@ -41,6 +41,7 @@ void Menu::Configure(bool withStates) {
+     m_configured = true;
+     m_exportCmdCount = 0;
+     m_resetControlsCmdId = -1;
++    m_discInstallerCmdId = -1;
+     m_rebindCommands.clear();
+     recomp::MenuConfig config;
+     // Groups with a line between them: the game's pages that head the menu (its Alternative modes), the save
+@@ -114,6 +115,12 @@ void Menu::Configure(bool withStates) {
+         config.commands.push_back({"Controls", "Reset controls to defaults",
+                                    "Restore Astal's action-based default gamepad and keyboard mappings for both players."});
+     }
++    // Disc installer option available in Settings on all platforms (Linux, Windows, macOS).
++    config.pages.push_back({"Disc", "", "Verify, extract, or change your Astal (USA) (1S, 2S, or 3S) disc image.", false});
++    m_discInstallerCmdId = static_cast<int>(config.commands.size());
++    config.commands.push_back({"Disc", "Run disc installer...",
++                               "Choose an Astal (USA) (1S, 2S, or 3S) .cue or .zip disc image. Verifies both tracks "
++                               "by SHA-256, extracts .zip archives, and saves the verified path to settings.ini."});
+     config.groups.push_back({});
+     if (withStates) {
+         config.groups.back().push_back({recomp::MenuRow::Action, kResetGame, "Reset game",
+@@ -179,6 +186,9 @@ Menu::Action Menu::Press(unsigned buttons) {
+         if (chosen.id == m_resetControlsCmdId) {
+             return Action::ResetControls;
+         }
++        if (chosen.id == m_discInstallerCmdId) {
++            return Action::DiscInstaller;
++        }
+         if (chosen.id >= m_exportCmdCount &&
+             static_cast<size_t>(chosen.id - m_exportCmdCount) < m_rebindCommands.size()) {
+             m_rebindTarget = m_rebindCommands[static_cast<size_t>(chosen.id - m_exportCmdCount)];
+diff --git a/port/menu.h b/port/menu.h
+index 29e3e87..1e089b4 100644
+--- a/port/menu.h
++++ b/port/menu.h
+@@ -20,7 +20,7 @@ namespace port {
+ 
+ class Menu {
+ public:
+-    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ExportPictures, ShowPictures, Rebind, ResetControls, Quit };
++    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ExportPictures, ShowPictures, Rebind, ResetControls, DiscInstaller, Quit };
+ 
+     struct RebindTarget {
+         int player = 0;
+@@ -83,6 +83,7 @@ private:
+     PadDeviceType m_padType[2] = {PadDeviceType::Generic, PadDeviceType::Generic};
+     int m_exportCmdCount = 0;
+     int m_resetControlsCmdId = -1;
++    int m_discInstallerCmdId = -1;
+     std::vector<RebindTarget> m_rebindCommands;
+     RebindTarget m_rebindTarget{};
+ };
+diff --git a/port/port.h b/port/port.h
+index 270c320..fa31513 100644
+--- a/port/port.h
++++ b/port/port.h
+@@ -198,6 +198,8 @@ void VideoStatsReport();
+ int RunWindowed(Port &port);
+ // First-run SDL3 disc picker: asks for Astal (USA) (3S) .cue, verifies both track SHA-256 hashes,
+ // saves verified path to settingsPath, and returns true on success.
++bool RunDiscPickerDialog(SDL_Window *win, const std::string &settingsPath,
++                         std::string &outDiscPath, std::string &outPressing, bool isFirstRun);
+ bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDiscPath);
+ 
+ #ifdef __ANDROID__

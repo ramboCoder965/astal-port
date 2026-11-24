@@ -1,6 +1,6 @@
-# Astal — Native PC Port (Linux & Windows)
+# Astal — Native PC Port (Linux, Windows & macOS)
 
-A native Windows and Linux port of **Astal** (Sega Saturn, USA `3S` pressing) built by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a hardware-level runtime powered by [satrecomp](https://github.com/tmcleroy/satrecomp) and SDL 3.
+A native Windows, Linux, and macOS port of **Astal** (Sega Saturn, USA `1S` / `2S` / `3S` pressings) built by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a hardware-level runtime powered by [satrecomp](https://github.com/tmcleroy/satrecomp) and SDL 3.
 
 **No copyrighted game data, disc images, Saturn BIOS, or generated game code is included in this repository or in release archives.** You must supply your own legally obtained **Astal (USA) (3S)** disc image.
 
@@ -26,13 +26,16 @@ All three USA pressings of **Astal (USA)** (`1S`, `2S`, and `3S`) are supported 
 3. **Standalone verification:**
    - `./astal --verify-disc "/path/to/Astal (USA) (1S).zip"` (exits `0` on verified `1S`/`2S`/`3S`, non-zero with a clear reason otherwise).
 
-Settings and save states are stored in your per-user folder:
+Settings, save states, and extracted disc tracks are stored in your per-user folder:
 - **Linux / Steam Deck:** `~/.local/share/astal/settings.ini` (or `$XDG_DATA_HOME/astal/settings.ini`)
 - **Windows:** `%APPDATA%\Astal\settings.ini`
+- **macOS:** `~/Library/Application Support/Astal/settings.ini`
+
+You can also run the disc installer at any time from the in-game overlay menu (**`Disc -> Run disc installer...`**) on Linux, Windows, and macOS to verify, extract, or switch between `1S`, `2S`, and `3S` disc images.
 
 ---
 
-## Running on Linux, Steam Deck, and Windows
+## Running on Linux, Steam Deck, Windows, and macOS
 
 ### Linux (`astal-linux-x86_64.tar.gz`)
 
@@ -53,6 +56,15 @@ Extract the zip archive and run `astal.exe`:
 
 - SDL 3.4.20 and zlib are statically linked into `astal.exe`; the required MinGW-w64 runtime DLLs (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`) are bundled alongside `astal.exe`.
 - Uses **Direct3D 12** by default (`--video gpu`); pass `--video d3d11` for the optional **Direct3D 11** backend, or `--video software` for the software renderer.
+
+### macOS (`astal-macos-arm64.zip` / `Astal.app`)
+
+Extract `astal-macos-arm64.zip` (macOS 13.0+, Apple Silicon or Intel) and open **`Astal.app`** (or run `Astal.app/Contents/MacOS/astal` from Terminal):
+
+- Uses **Metal** by default (`--video gpu`) via SDL 3; pass `--video software` for the software renderer.
+- `libSDL3.0.dylib` is bundled inside `Astal.app/Contents/Frameworks/`.
+- Because CI builds are ad-hoc signed, if macOS Gatekeeper warns on first launch, right-click `Astal.app` -> **Open** (or run `xattr -cr Astal.app`).
+- To build locally on a Mac: `./tools/setup_evaluation.sh && ./tools/build_macos.sh && ./tools/package_macos.sh`.
 
 ---
 
