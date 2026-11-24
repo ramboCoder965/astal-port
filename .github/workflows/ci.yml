@@ -35,6 +35,7 @@ jobs:
             build-essential cmake ninja-build pkg-config python3 python3-pil \
             mingw-w64 g++-mingw-w64-x86-64-posix zip unzip \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+            libxss-dev libxtst-dev libdbus-1-dev libudev-dev \
             libxkbcommon-dev libwayland-dev libasound2-dev libpulse-dev libdrm-dev libgbm-dev \
             libgl1-mesa-dev libvulkan-dev zlib1g-dev
       - name: Fetch pinned toolkit & SDL3/zlib revisions and apply patches
@@ -64,7 +65,7 @@ jobs:
   build-macos:
     name: macOS build (Metal / SDL 3) & Astal.app bundle
     needs: python-and-hygiene
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install macOS build tools & SDL 3
