@@ -56,7 +56,7 @@ def main():
     prefix = 'CMakeFiles/astal.dir/'
     core = [item for item in objects if item.startswith(tuple(prefix + part + '/' for part in
                                                             ('machine', 'sound', 'video', 'runtime', 'recomp-common')))
-            and '/runtime/no_game.cpp.' not in item]
+            and '/runtime/no_game.cpp.' not in item and '/runtime/no_blocks.cpp.' not in item]
     if not core or any('/gen/' in item or '/port/' in item for item in core):
         raise RuntimeError('Unexpected runtime object selection')
     flags = [item for item in link[1:output] if item not in objects and not item.startswith('-Wl,--dependency-file=')]
