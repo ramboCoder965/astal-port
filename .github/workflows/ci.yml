@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install Python test dependencies
-        run: python3 -m pip install pillow
+        run: python3 -m pip install pillow numpy
       - name: Run Python unit tests
         run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Verify repository contains no game or BIOS data
