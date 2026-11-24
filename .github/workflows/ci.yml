@@ -24,8 +24,8 @@ jobs:
   build-and-package:
     name: Linux build, Windows cross-build & release packaging
     needs: python-and-hygiene
-    # ubuntu-22.04 (glibc 2.35) ensures broad Linux and Steam Deck (SteamOS) compatibility.
-    runs-on: ubuntu-22.04
+    # ubuntu-24.04 (GCC 13 MinGW-w64 + glibc 2.39 for modern Linux & SteamOS).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux & MinGW-w64 build dependencies
