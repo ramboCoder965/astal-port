@@ -52,6 +52,7 @@ class PackageReleaseTests(unittest.TestCase):
             with tarfile.open(archive, 'r:gz') as tf:
                 names = set(tf.getnames())
             self.assertIn('astal-linux-x86_64/astal', names)
+            self.assertIn('astal-linux-x86_64/install.sh', names)
             self.assertIn('astal-linux-x86_64/bin/astal', names)
             self.assertIn('astal-linux-x86_64/lib/libSDL3.so.0', names)
             self.assertIn('astal-linux-x86_64/README.md', names)
@@ -83,6 +84,7 @@ class PackageReleaseTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as zf:
                 names = set(zf.namelist())
             self.assertIn('astal-windows-x86_64/astal.exe', names)
+            self.assertIn('astal-windows-x86_64/install.bat', names)
             for dll in WINDOWS_REQUIRED_DLLS:
                 self.assertIn(f'astal-windows-x86_64/{dll}', names)
             self.assertIn('astal-windows-x86_64/README.md', names)

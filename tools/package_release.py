@@ -22,6 +22,71 @@ export LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$DIR/bin/astal" "$@"
 """
 
+LINUX_INSTALL_SCRIPT = """#!/bin/sh
+# Install Astal for the current user (~/.local/opt/astal, ~/.local/bin/astal, desktop entry)
+# and launch the first-run disc installer.
+set -eu
+SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DEST="${XDG_DATA_HOME:-$HOME/.local/share}/astal-port"
+BIN_DIR="$HOME/.local/bin"
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+
+mkdir -p "$DEST" "$BIN_DIR" "$APP_DIR"
+cp -a "$SRC/." "$DEST/"
+chmod +x "$DEST/astal" "$DEST/bin/astal" "$DEST/install.sh"
+ln -sf "$DEST/astal" "$BIN_DIR/astal"
+
+cat > "$APP_DIR/astal.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Astal
+Comment=Astal (Sega Saturn) Native Port
+Exec=$DEST/astal
+Terminal=false
+Categories=Game;
+EOF
+
+echo "Installed Astal to: $DEST"
+echo "Launcher symlink:   $BIN_DIR/astal"
+echo "Desktop entry:      $APP_DIR/astal.desktop"
+echo ""
+echo "Starting Astal (select your Astal USA 1S/2S/3S .cue or .zip disc image when prompted)..."
+exec "$DEST/astal" "$@"
+"""
+
+WINDOWS_INSTALL_SCRIPT = """@echo off
+setlocal
+set "SRC=%~dp0"
+set "DEST=%LOCALAPPDATA%\\Astal"
+
+echo Installing Astal to %DEST% ...
+if not exist "%DEST%" mkdir "%DEST%"
+robocopy "%SRC%." "%DEST%" /E /NFL /NDL /NJH /NJS /NC /NS >nul
+if errorlevel 8 (
+    echo ERROR: Failed to copy files to %DEST%.
+    pause
+    exit /b 1
+)
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$ws = New-Object -ComObject WScript.Shell; " ^
+  "foreach ($dir in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) 'Astal'))) { " ^
+  "  New-Item -ItemType Directory -Force -Path $dir | Out-Null; " ^
+  "  $s = $ws.CreateShortcut((Join-Path $dir 'Astal.lnk')); " ^
+  "  $s.TargetPath = Join-Path $env:LOCALAPPDATA 'Astal\\astal.exe'; " ^
+  "  $s.WorkingDirectory = Join-Path $env:LOCALAPPDATA 'Astal'; " ^
+  "  $s.Description = 'Astal (Sega Saturn) Native Port'; " ^
+  "  $s.Save(); " ^
+  "}"
+
+echo.
+echo Installed Astal to: %DEST%
+echo Created Desktop and Start Menu shortcuts.
+echo Starting Astal (select your Astal USA 1S/2S/3S .cue or .zip disc image when prompted)...
+start "" "%DEST%\\astal.exe"
+endlocal
+"""
+
 WINDOWS_REQUIRED_DLLS = (
     'libgcc_s_seh-1.dll',
     'libstdc++-6.dll',
@@ -123,6 +188,10 @@ def package_linux(root, linux_build, sdl_lib_dir, out_dir, archive_stem='astal-l
         launcher.write_text(LINUX_LAUNCHER_SCRIPT, encoding='utf-8')
         launcher.chmod(0o755)
 
+        installer = stage_root / 'install.sh'
+        installer.write_text(LINUX_INSTALL_SCRIPT, encoding='utf-8')
+        installer.chmod(0o755)
+
         copy_common_files(root, stage_root, LINUX_LICENSES)
 
         with tarfile.open(archive_path, 'w:gz', compresslevel=6) as tf:
@@ -164,6 +233,8 @@ def package_windows(root, windows_build, out_dir, archive_stem='astal-windows-x8
             if not dll_src.is_file():
                 raise FileNotFoundError(f'Missing required Windows runtime DLL: {dll_src}')
             shutil.copy2(dll_src, stage_root / dll_name)
+
+        (stage_root / 'install.bat').write_text(WINDOWS_INSTALL_SCRIPT.replace('\n', '\r\n'), encoding='utf-8')
 
         copy_common_files(root, stage_root, WINDOWS_LICENSES)
 

@@ -41,7 +41,7 @@ cmake --build build/astal-windows --parallel 4
 if [ -n "${ASTAL_MINGW_ROOT:-}" ]; then
     compiler="$ASTAL_MINGW_ROOT/bin/x86_64-w64-mingw32-g++-posix"
 else
-    compiler=x86_64-w64-mingw32-g++
+    compiler=x86_64-w64-mingw32-g++-posix
 fi
 for dll in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
     source=$("$compiler" -print-file-name="$dll")
