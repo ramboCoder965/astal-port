@@ -67,21 +67,21 @@ jobs:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
-      - name: Install macOS build tools
-        run: brew install cmake ninja
-      - name: Fetch pinned toolkit & SDL3 revisions and apply patches
+      - name: Install macOS build tools & SDL 3
+        run: brew install cmake ninja sdl3
+      - name: Fetch pinned satrecomp revision and apply patch series
         run: |
-          sh tools/setup_evaluation.sh || true
-          # Re-run patch check cleanly if setup_evaluation.sh built Linux SDL prefix
+          git clone --no-checkout --filter=blob:none https://github.com/tmcleroy/satrecomp.git third_party/eval/satrecomp
+          git -C third_party/eval/satrecomp checkout --detach b258214c29e12186ba85e4a8984a0407ea9d9479
           while IFS= read -r name || [ -n "$name" ]; do
             case "$name" in ''|'#'*) continue ;; esac
-            patch="$(pwd)/tools/patches/$name"
-            git -C third_party/eval/satrecomp apply --check "$patch" 2>/dev/null && git -C third_party/eval/satrecomp apply "$patch" || git -C third_party/eval/satrecomp apply --reverse --check "$patch"
+            git -C third_party/eval/satrecomp apply "$(pwd)/tools/patches/$name"
           done < tools/patches/series
       - name: Build macOS port & run C++ runtime tests
         run: |
           sh tools/build_macos.sh
-          python3 tools/check_runtime.py --build build/astal-macos --allow-no-gpu
+          python3 tools/check_runtime.py --build build/astal-macos --test disc
+          python3 tools/check_runtime.py --build build/astal-macos --test cd
       - name: Package Astal.app bundle & verify zero game data
         run: sh tools/package_macos.sh build/astal-macos work/release
       - name: Upload macOS release archive

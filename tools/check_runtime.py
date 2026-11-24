@@ -10,7 +10,8 @@ import subprocess
 def build_and_run(root, build, link, core, flags, output_index, source_name, exe_stem,
                   wine=None, wine_prefix=None, video_driver='dummy', extra_args=()):
     destination = build / (f'{exe_stem}.exe' if wine else exe_stem)
-    sdl_includes = [str(p) for p in (root / 'work/deps/SDL/include', root / 'work/deps/SDL-macos/include') if p.is_dir()]
+    sdl_includes = [str(p) for p in (root / 'work/deps/SDL/include', root / 'work/deps/SDL-macos/include',
+                                     Path('/opt/homebrew/include'), Path('/usr/local/include')) if p.is_dir()]
     command = [link[0], *flags, '-std=c++20', '-DSATRECOMP_OWN_MACHINE',
                '-I' + str(root / 'third_party/eval/satrecomp/runtime'),
                '-I' + str(root / 'third_party/eval/satrecomp/port'),
