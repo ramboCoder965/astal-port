@@ -70,6 +70,42 @@ An interpreter boot build exists; gameplay and full sound correctness are not ye
   - Use Up/Down to pick a scene, Left/Right to switch between `Effects Showcase` (15 curated effect scenes) and `Stage Select (25)`, `X` to toggle testing-only player invulnerability (`[INVULN: ON/OFF]`, also available via `--test-invulnerable` CLI flag), A/C/Start to launch, and B to return to the title menu.
   - Before release, set `ASTAL_ENABLE_VISUAL_TEST 0` in `games/astal/src/visual_test.h` (or remove `visual_test.{h,cpp}`).
 
+### Milestone 3 — owner decisions and checks (2026-12-02)
+
+Milestone 3 automated work is complete. Acceptance needs your approval of the exceptions below, which are documented differences rather than fixed ones, plus the hands-on checks. Evidence summaries: `work/astal/m3-final/{video,video2,audio,coverage}-report.md`; details in `docs/NOTES.md` under "Milestone 3 completion pass".
+
+**Approve or reject each exception (reply with the letters):**
+- **A. R31 *The River of Dreams*, screen row 192 only, max channel delta 5.**
+  - The game's rotation table covers 192 lines but its window shows 193, so row 192 reads video memory the game never writes.
+  - On a real console that word holds leftovers from the Sega BIOS boot animation (`0x0D0A0D13`). The port's built-in boot leaves it 0.
+  - Matching it would mean shipping BIOS-derived data, which AGENTS rule 1 forbids.
+- **B. Title fade-in (title mode 08, Sega-logo R91 return), max delta 4 per channel, about 0.5 s.**
+  - The console drops one game frame during the fade, so for about 33 frames the picture trails the fade by one frame. The port drops none.
+  - The fade values themselves are exact.
+- **C. R43 boss (*Geist*) left idle beyond about 27 s.**
+  - The console drops more game frames under load than the port, which uses nominal per-instruction CPU timing. Objects then drift by 1 to 4 animation frames.
+  - Everything before about 27 s is exact.
+- **D. APT opening artwork light motes, 98.18 to 99.29% exact.**
+  - The background artwork is bit-exact; only the small floating sprites are in a different state from the first frame.
+  - Cause not established: likely boot-path (real BIOS vs built-in) or CD timing. A simple CPU slowdown does not reproduce it.
+- **E. Stage music starts 0.19 to 0.39 s early after long disc seeks (R14, R24, R31, R33, R64).**
+  - The port's CD drive has no seek delay. Sound effects and picture are unaffected; the volume level is uniformly +1.48 dB vs Mednafen.
+  - The alternative is to add a modelled seek delay. That lengthens every load and needs every recorded movie, frame number and hash (milestones 2 to 10) re-baselined. Say if you prefer that.
+
+B and C share a root cause: a bus-accurate CPU timing model would remove them. It would require regenerating all translated code and re-checking every scene. Say if you want it scheduled.
+
+**Hands-on checks** (no emulator needed for the first item; the rest need the game running):
+1. Look at the fixed shadow rendering in saved PNGs from `python3 tools/check_ref_parity.py --suite extended --case r23 --case r41 --keep-all-frames`. Confirm shadows under translucent water and fog look natural.
+2. Full playthrough on a desktop with `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"`: power-on through all 16 stages, the interludes, ending and credits. The automated chain forces stage clears (`chain-to-credits.txt`) and never plays a stage.
+3. Sound by ear:
+   - loudness and crackle in loud boss fights (R33, R64);
+   - whether the early music start after long loads (E) is noticeable;
+   - the music vs effects balance;
+   - the volume sliders: "CD audio volume" probably has no effect in stages, because stage music is streamed through the sound chip;
+   - noise-type effects.
+4. Cutscene sync: lip and music sync in the BPT and CPT movies, and the R96 ending and R97 credits. Only the first 12 s of BPT is checked automatically.
+5. Real-Windows run of the same with `--video d3d11` and the default renderer. The shadow fix changed the HLSL shader too; it is checked only by Wine smoke tests and the Linux GPU parity suite.
+
 ## Milestone 4 — Frame Pacing, 60 / 90 / 120 fps Interpolation & VSync / VRR
 
 - **Commands to run**:

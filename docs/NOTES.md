@@ -1084,6 +1084,68 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - Validates `capture.json` metadata (`codec`, `video_stream` width/height, `extracted_frames`, `mov_deleted`), exact `(224, 320, 3)` dimensions, reference RGBA SHA-256 integrity, candidate RGBA SHA-256, `pct_exact`, `pct_within_8`, `mad`, zero runtime warnings, and `SATRECOMP_TEST_WRITES` application, and deletes non-checkpoint intermediate candidate screenshots.
   - Verified `python3 tools/check_ref_parity.py --suite extended --jobs 4` passes all **18/18 scenes (`75/75` checkpoints)** (`work/astal/ref-parity-bcyoun3m/report.json`), alongside `40/40` Python unit tests, `python3 tools/check_runtime.py --test all` (`5/5` `runtime_video` + `runtime_cd`), and `python3 tools/check_gpu_parity.py --suite core` (`4/4` PASS, `work/astal/gpu-parity-sz19ucn6/report.json`).
 
+### Milestone 3 completion pass (2026-12-02)
+
+Four parallel investigations (video residuals, audio reference, power-on-to-credits coverage, video follow-up). Full write-ups and evidence (ignored): `work/astal/m3-final/{video,video2,audio,coverage}-report.md`. Baseline rerun before changes: `work/astal/ref-parity-uc_9ml6c/report.json` (18/18, 6 scenes non-exact).
+
+**Method change.** Mednafen was re-captured at full frame rate for the investigated scenes. Every astal frame was compared with every reference frame, so a residual can now be classified: a constant per-frame difference is a rendering defect, and a time or state shift is not. Captures are deterministic: old `sec-024` equals the new full-rate frame `m-01405`. Astal runs at about 59.83 reference fps when mapping later seconds (`tools/align_ref_frames.py`). An apparent R33 mismatch from 34 to 57 s came only from mapping at 60 or 59.94 fps; at 59.83 those seconds are 100% exact.
+
+**Renderer fix: sprite shadow vs colour calculation** (`tools/patches/satrecomp-vdp2-color-calc.patch`, and the HLSL copy in `satrecomp-zzzzzz-d3d11-backend.patch`; software `ComposeLine` and `compose.frag`; test `testShadowAfterCcAndPriority`).
+- The shadow is now applied to the blended pixel after colour calculation, and only as the top layer allows.
+- It no longer darkens a layer that has higher priority than the shadow sprite.
+- Per-pixel dumps reproduce the reference exactly, e.g. r23 (115,1) (12,7,31) and r41 (166,100) (88,87,80).
+- r14, r21, r23, r41 and the R11 autodemo sec-40 shadow (rows 156 to 158) are now 100.00% exact.
+- boot.txt `hash_log_sha256` is unchanged (`382e84c9...`). Stage frames containing shadow plus colour calculation get new hashes, legitimately.
+
+**Proven non-defects, proposed for owner approval** (`docs/HUMAN_CHECKS.md`):
+- **R31 row 192 only, max channel delta 5.**
+  - The RBG0 coefficient table has 192 entries but the window shows 193 lines, so line 192 reads VDP2 VRAM byte 0x18300, which the game never writes.
+  - On a real-BIOS boot that longword holds `0x0D0A0D13` left by the BIOS boot animation; it is present in Mednafen VRAM at 4 s, before the game runs. The HLE BIOS leaves it 0.
+  - Substituting the value reproduces 320/320 pixels. Matching it would need BIOS-derived data (rule 1).
+- **Title fade (mode 08 sec 20, R91 sec 45), max delta 4, about 33 frames.**
+  - The colour-offset writes (+4 per frame at VBlank-in) match the reference.
+  - The reference drops one game frame during the fade, so content trails the fade by one frame; the port drops none.
+  - An interpreter run with per-instruction cycle cost ×1.6 reproduces the reference 250/250 frames, against 215 unscaled.
+- **R43 idle run after about 27 s.**
+  - Exact until reference frame m-01538. The first differences are objects one animation frame apart; 219 of 276 differing regions are explained by a 1 to 4 frame shift.
+  - Under load the reference drops 39 frames to the port's 22. ×1.6 cycle cost stays exact to about 44 s.
+  - Cause: the CPU cost model is nominal per instruction, with no bus wait states.
+- **APT (mode 02) VDP1 light motes, 98.18 to 99.29% exact.**
+  - The VDP2 artwork is bit-exact. The mote state diverges from the first frame; no astal frame f619 to f798 matches.
+  - Uniform cycle scaling (3/2, 5/3, 8/5) does not fix it (0/90 frames). The cause is open: the HLE-vs-real BIOS boot path or CD timing. Stopped after two attempts.
+
+**Not adopted: a bus-accurate CPU cost model.** It would remove the fade and early R43 differences. It needs full regeneration of translated code and would change lag-frame behaviour everywhere, so every exact scene would need re-checking. A uniform scale is too crude to ship.
+
+**Coverage: power-on to credits** (`work/astal/m3-final/coverage-report.md`).
+- **Stage order:** the table at 060C2830, indexed by 060DBD28, gives R11 R12 R14 R13 R31 R33 R21 R22 R23 R24 R41 R42 R43 R51 R53 R64; row 16 is the ending row.
+- **Mode-05 transitions:**
+  - The interludes R19/R29/R39/R49 follow the bosses R14/R33/R24/R43.
+  - CPT.BIN follows R53, then R64.
+  - The R96 ending and R97 credits (about 18,800 frames, run to completion) follow R64, then R91, BPT and the title (mode 09). Secret Mode is set.
+  - Death with no lives leads to R95 game over/continue.
+- **Clear write:** longword 060DBBBC is never written by the game. Its low word at 060DBBBE = 1 makes mode 05 treat the stage as cleared, and is the documented forced-clear write. R52.BIN is named in A0SYS but absent from the disc.
+- **New movies:**
+  - `chain-to-credits.txt`: 66,000 frames with write `2100:060DBBBE:0001`. All transitions are the game's own.
+  - `gameover-r14.txt` and `continue-r14.txt`: 9,000 frames each. The death is natural, from a forced R14 start with one life.
+- **New blocks:** 498 records from the ending, credits and game-over/continue code. Unioned by address and exact bytes into `work/astal/blocks.txt`: 89,845 records at 63,744 addresses; previous copy `blocks-pre-m3final.txt`.
+- **Replay after rebuild:** game over and continue have 0 fallbacks and 3 identical native runs (`coverage-gameover-r14-44ntz74p`, `coverage-continue-r14-w17d77l3`). The full chain (66,000 frames) also passes: 0 fallbacks, interpreter/block-only/3 native hashes identical (`coverage-chain-to-credits-dzwwu3ej`). Wine checkpoint after the HLSL change: boot.txt and scenes-play/r41 match Linux exactly (`coverage-boot-dweumoua`, `coverage-r41-5_jb02c8`). Note: `work/wine-prefix` and `work/astal/wine-prefix-smoke` are incompletely initialised (Wine user32 cannot load zlib1.dll); use a working prefix such as the main checkout's `work/astal/wine-prefix-3` with the bundled `work/deps/wine/usr/lib/x86_64-linux-gnu/wine/wine` (the `usr/bin/wine64-stable` wrapper points at a system path).
+
+**Reference suite** (`tools/check_ref_parity.py`):
+- Now 36 cases: `--suite extended` keeps the original 18; `--suite scenes` adds R19/R29/R39/R49, R91, R94, R95, R96, R97, the ending, CPT after R53, mode 05/07/08/09/04 and late R11/R64.
+- Merged build: 36/36 PASS, 210 checkpoints (`work/astal/ref-parity-bxibjr52/report.json`). Every checkpoint is 100.00% exact except APT.
+- Default timeout raised to 900 s; cases that save every frame exceeded 180 s under 6 jobs.
+- **Not reference-compared:** LOG.BIN (the mode-01 jump is black in both emulators), the Options screens, R97 after about 56 s, and CPT after 95 s. The interludes, ending and credits are compared via jump entry, not via the natural chain.
+
+**Audio reference** (`tools/check_audio_ref.py`, 13 unit tests; `work/astal/m3-final/audio-ref-gxco5i4a/report.json`).
+- 18/18 scenes pass. Six (r14, r24, r31, r33, r53, r64) pass only under one known exception.
+- **Exception — CD seek time:** `machine/cd.cpp` reads (0x10) and seeks (0x11) with no seek delay. Streamed stage music, which is PCM from the data track, starts 0.19 to 0.39 s early after seeks of 63k to 138k sectors.
+  - Short seeks (12k sectors or less) agree within ±0.016 s.
+  - Picture and frame-tied effects are unaffected.
+  - A deterministic seek model would lengthen every load and re-baseline every movie, frame-indexed write and hash. Left for an owner decision.
+- **Levels:** a uniform +1.48 dB vs Mednafen, which reference matches hardware unknown. Stereo balance within 0.05 dB; octave bands within 1.45 dB.
+- No sound-chip voice, envelope or effect defect was found. The private SCSP library was not needed or integrated.
+- CD-DA (track 2) was never requested by any tested scene. The Audio menu's "CD audio volume" therefore does not affect stage music.
+
 ## Milestone 4 — Frame Pacing, 60 / 90 / 120 fps Interpolation & VSync / VRR
 
 Graphics fix category: `Performance` (opt-in presentation-rate interpolation above 60 Hz, defaulting to `Off` so original ~60 Hz pixels and logic timing remain untouched).
