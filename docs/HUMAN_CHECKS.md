@@ -1,80 +1,14 @@
 # Owner / environment checks
 
-## Environment setup — 2026-11-21
+## Resolved
 
-- Resolved on continuation: Git metadata writes and all three GitHub toolkit clones now work.
-- Resolved: MinGW-w64 and Wine were downloaded and extracted under ignored `work/deps/`; no system installation occurred. Windows cross-build and a headless, muted 900-frame Wine smoke run passed. Wine needs permission for its runtime socket outside the restricted workspace.
+Environment setup and the milestone 1–3 visual checks are resolved. On 2026-12-02 the owner approved Milestone 3 exceptions A–E (below) as is.
 
-## Milestone 1 — Sega logo confirmation
+## Milestone 3 — approved exceptions and remaining hands-on checks
 
-All captured output is from **Astal (USA) (3S)**. Open the saved PNGs directly when convenient; no running emulator or audio is needed.
+Owner approved all five exceptions as is (2026-12-02); no runtime change is planned for them. The hands-on checks remain useful before release. Evidence summaries: `work/astal/reports/{video,video2,audio,coverage}-report.md` (ignored); details in `docs/NOTES.md` under "Milestone 3 completion pass".
 
-- **Owner observation (2026-11-22)**: `boot-check-yrqt5gvr` frames `540..900` show Astal's **opening artwork** rather than a Sega logo. Confirmed cause from `boot.txt` RAM trace (`work/astal/review-boot-trace/trace.bin`): satrecomp's default HLE BIOS skips the Saturn BIOS Sega-logo animation, and `A0SYS.BIN` transitions from `mode 00` to `mode 02` (`APT.BIN` opening artwork) by frame `240`.
-- Astal's own in-game Sega logo screens live in `mode 09` (`R91.BIN`, e.g. `work/astal/coverage-attract-cycle-kjekciwu/native-1/frame-001800.png`) and `mode 01` (`LOG.BIN`, e.g. `work/astal/coverage-mode01-logo-067r5fxr/native-1/frame-000900.png` and `frame-001200.png`).
-- Milestone 1 bring-up/boot acceptance is satisfied (opening artwork confirmed visually; Linux & Wine 900-frame parity verified); optional confirmation of `mode 09` / `mode 01` in-game Sega logos remains welcome.
-
-## Milestone 2 — Title and first-stage visual follow-up
-
-The agent observed mode 08 at frame 637 and mode 05 at frame 1539 using the Start-button movie. Three independent 64-byte code spans identify R11.BIN loaded at 06002000 in the final RAM dump. This establishes an execution path, not visual or gameplay correctness.
-
-- Open `work/astal/coverage-menu-start-9ksx1nld/native-1/frame-000900.png`, `frame-001500.png` and `frame-001800.png` to confirm the normal title and first-stage display. No application needs to run and there is no sound.
-- The longer input probe's captures are `work/astal/coverage-gameplay-probe-op8v6d9a/native-1/frame-002400.png`, `frame-003000.png` and `frame-003600.png`. The seven samples from frame 1800 onward are pixel-identical, so movement has not been established; identify what screen is shown and whether it looks like a loading or error screen. The movie is an exploration probe, not a claim of completed gameplay.
-- These older captures predate the CD fixes documented below. Layer colour calculation remains open; selector readback commands 43/45 now have tested implementations. Visual differences must not be treated as approved exceptions.
-- All generated captures are lossless PNG. Generated BMP inventory was empty when the owner added the PNG-only rule; source media and Wine/dependency resources were left untouched.
-
-## Milestone 2 — After the CD loading fix
-
-The updated interpreter probe reaches mode 05/state 02/substate 01 by frame 3600. All seven sampled pictures from 1800 through 3600 differ, unlike the older stalled captures. This establishes progress past the observed loading stall, but the agent cannot identify the rendered scene visually.
-
-- Inspect `work/astal/coverage-gameplay-probe-o745ilfg/interpreter/frame-002100.png`, `frame-002400.png`, `frame-003000.png` and `frame-003600.png`. Confirm whether the first stage and player are displayed, and describe missing layers, objects or incorrect colours. These are saved PNGs; opening them requires no running game or audio.
-- The same movie briefly holds Right and presses A/B after frame 2400. Confirm whether the picture changes look consistent with gameplay rather than an error, transition or corrupt display. Do not infer a completed/playable stage merely from mode/state words or changing pixels.
-- Audio balance, real controls and reference correctness remain unverified. Toolkit audio is unchanged; no private SCSP components have been integrated.
-
-## Milestone 2 — Alternate-title scene-entry samples
-
-The test-only mode-04 route exposes the game's existing selector. All 25 choices have recorded loaded-file fingerprints, but the agent cannot identify their rendered scenes or certify successful scene completion.
-
-- Selector images are `work/astal/stage-selector-menu/frame-001200.png` and `frame-001400.png`; confirm the menu/scene list is recognizable and describe display errors.
-- Scene samples are under `work/astal/scenes-xetzlzbc/rXX/`, where XX is the selector label. Inspect `frame-001800.png`, `frame-002400.png` and `frame-003600.png`, particularly R11, R19, R64 and R97. Confirm whether each looks consistent with the selected scene and whether it is running or stalled.
-- Five recorded choices return to mode 08 by frame 3600. Their return timing is an observation, not an approved behavior or a claim that a stage was completed.
-- These are coverage probes that intentionally change the mode word before frame 637. Normal boot remains a separate baseline. All captures are saved lossless PNGs; no emulator or audio needs to run for inspection.
-
-## Milestone 2 — Intro/system overlays and attract cycle samples
-
-New Linux-verified coverage runs exercise `LOG.BIN` (mode 01), `BPT.BIN` (mode 03), `CPT.BIN` (mode 05 state 0D), mode 07 auto demo, the natural attract cycle (`attract-cycle.txt`, no test writes), and extended R11 inputs (`gameplay-extended.txt`, no test writes). All captures are saved lossless PNGs; no emulator or audio needs to run.
-
-- `work/astal/coverage-attract-cycle-kjekciwu/native-1/`: inspect `frame-001200.png` (normal title), `frame-001800.png` (mode 09 logo), `frame-003000.png` (`BPT.BIN` anime intro), and `frame-006600.png` (mode 07 auto demo).
-- `work/astal/coverage-mode03-bpt-zzgvt9_f/native-1/` (`BPT.BIN`) and `work/astal/coverage-mode05-cpt-_qzwivh7/native-1/` (`CPT.BIN`): inspect the sampled frames to confirm whether Cinepak/overlay playback is visually recognizable and note any colour/layer/sync defects.
-- `work/astal/coverage-gameplay-extended-z1ny1o4e/native-1/`: pre-VDP2-CC baseline (opaque white god rays). **Updated post-VDP2-CC captures** (`work/astal/coverage-gameplay-extended-qhampko9/native-1/frame-003000.png` and `frame-004800.png`): **visually accepted by owner (2026-11-22)** — diagonal god rays blend softly over the Stage 1 background; pixel-perfect reference fidelity remains unverified.
-
-## Later checks
-
-An interpreter boot build exists; gameplay and full sound correctness are not yet established. Screen, sound, controller and real-Windows checks will receive exact commands and expected behavior when their milestone builds exist.
-
-## Milestone 3 — Reference emulator & visual checks
-
-- **Reference emulators available locally**:
-  - Ymir (`emulator/ymir-linux-x86_64-AVX2-v0.4.1/`, gitignored) provided by the owner, configured with US Saturn BIOS `/mnt/guru/sf3-private/recovery/bios/Sega Saturn BIOS (USA).bin` (verified readable).
-  - Mednafen `1.32.1` unpacked locally under `work/deps/mednafen/` (with `libvorbisidec1` and `libtrio2`), verified running headlessly (`SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy`).
-- **New Milestone 2 captures available for visual inspection** (lossless PNGs, no running game needed):
-  - `work/astal/coverage-options-probe-z8jhe6u1/native-1/`: `frame-001500.png` (Options menu), `frame-001800.png` (Controls), `frame-002100.png` (Sound Test), `frame-003000.png` (Title Menu with Stage Select unlocked), `frame-003300.png` / `frame-003600.png` (Stage Select screen).
-  - `work/astal/coverage-gameplay-2p-bird-f2lyhoas/native-1/`: `frame-002400.png` through `frame-004800.png` (P1 + P2 bird-mode gameplay).
-  - `work/astal/coverage-r*-*/native-1/`: post-load boss and action-stage captures (`scenes-play/r12`..`r64`).
-- **GPU-mode VDP2 colour calculation & VDP1 `MSB ON` shadow (`--video gpu`)**:
-  - `SDL_VIDEODRIVER=dummy` has no SDL_GPU device, so GPU shader rendering could not be exercised headlessly.
-  - **2026-11-22 update 2**: Added VDP2 `SFCCMD` (CRAM bit-15 special CC, fixing `R12` cave walls/light shafts) and Saturn-correct post-CC colour offset ordering (`R22` fire dragon) in both Software and GPU modes, plus GPU per-pixel BG sprite-window cutout and VDP1 13-bit signed edge-delta wrap (`R64`). Inspect `work/astal/coverage-r12-evjnq69e/native-1/frame-002400.png` (or launch `Dark Cave & Light Shafts [R12]`, `Fire Dragon & Lava [R22]`, or `Final Boss [R64]` via `VISUAL TEST`) to confirm cave lighting, fire dragon brightness, and boss rendering.
-  - **2026-11-22 update 3**: Fixed VDP2 active-display register latching before VBLANK (`mode01-logo @900` GPU parity `MAD=0.0000`), VDP2 `(31 - r) : (1 + r)` hardware colour-calculation ratio table + integer-exact 8-bit GPU truncation, and Mednafen `slstart=8..231` active-line window + big-endian two-line `ss.cht` stage-jump automation (`tools/capture_mednafen.py --jump-mode/--jump-round/--jump-stage`). Frame-locked full-frame (`320x224`) Mednafen reference comparisons now achieve **`100.00%` bit-for-bit pixel-exact parity (`MAD=0.0000`)** on `R11.BIN` (`sec-024..026`), `R12.BIN` (`sec-023..026`), `R22.BIN` (`sec-022..026`), `R64.BIN` (`sec-022..026`), and `BPT.BIN` Cinepak (`sec-022..025`), **`99.61%` exact (`MAD=0.0034`, `100.00% <= 8`)** on `R31.BIN` (`sec-022..026`), and **`99.29%` exact (`MAD=0.6268`)** on `APT.BIN` (`sec-024`).
-  - When testing on a desktop GPU (Linux Vulkan or Windows D3D12/Vulkan), run `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue" --video gpu` into Stage 1 (`R11.BIN`) and confirm Astal's ground shadow matches `--video software` (dark, crisp half-brightness shadow) alongside translucent water/mist/glow effects.
-- **Temporary `VISUAL TEST` Title-Screen Menu**:
-  - Launch `./build/astal-dev/astal --disc "versions/Astal (USA) (3S)/Astal (USA) (3S).cue"` (either `--video gpu` or `--video software`), press Start on `PRESS START BUTTON`, and select `VISUAL TEST` directly below `OPTIONS`.
-  - Use Up/Down to pick a scene, Left/Right to switch between `Effects Showcase` (15 curated effect scenes) and `Stage Select (25)`, `X` to toggle testing-only player invulnerability (`[INVULN: ON/OFF]`, also available via `--test-invulnerable` CLI flag), A/C/Start to launch, and B to return to the title menu.
-  - Before release, set `ASTAL_ENABLE_VISUAL_TEST 0` in `games/astal/src/visual_test.h` (or remove `visual_test.{h,cpp}`).
-
-### Milestone 3 — owner decisions and checks (2026-12-02)
-
-Milestone 3 automated work is complete. Acceptance needs your approval of the exceptions below, which are documented differences rather than fixed ones, plus the hands-on checks. Evidence summaries: `work/astal/m3-final/{video,video2,audio,coverage}-report.md`; details in `docs/NOTES.md` under "Milestone 3 completion pass".
-
-**Approve or reject each exception (reply with the letters):**
+**Approved exceptions:**
 - **A. R31 *The River of Dreams*, screen row 192 only, max channel delta 5.**
   - The game's rotation table covers 192 lines but its window shows 193, so row 192 reads video memory the game never writes.
   - On a real console that word holds leftovers from the Sega BIOS boot animation (`0x0D0A0D13`). The port's built-in boot leaves it 0.
@@ -90,9 +24,9 @@ Milestone 3 automated work is complete. Acceptance needs your approval of the ex
   - Cause not established: likely boot-path (real BIOS vs built-in) or CD timing. A simple CPU slowdown does not reproduce it.
 - **E. Stage music starts 0.19 to 0.39 s early after long disc seeks (R14, R24, R31, R33, R64).**
   - The port's CD drive has no seek delay. Sound effects and picture are unaffected; the volume level is uniformly +1.48 dB vs Mednafen.
-  - The alternative is to add a modelled seek delay. That lengthens every load and needs every recorded movie, frame number and hash (milestones 2 to 10) re-baselined. Say if you prefer that.
+  - The alternative is to add a modelled seek delay. That lengthens every load and needs every recorded movie, frame number and hash (milestones 2 to 10) re-baselined.
 
-B and C share a root cause: a bus-accurate CPU timing model would remove them. It would require regenerating all translated code and re-checking every scene. Say if you want it scheduled.
+B and C share a root cause: a bus-accurate CPU timing model would remove them. It would require regenerating all translated code and re-checking every scene.
 
 **Hands-on checks** (no emulator needed for the first item; the rest need the game running):
 1. Look at the fixed shadow rendering in saved PNGs from `python3 tools/check_ref_parity.py --suite extended --case r23 --case r41 --keep-all-frames`. Confirm shadows under translucent water and fog look natural.

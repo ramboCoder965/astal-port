@@ -1380,3 +1380,12 @@ Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at
   - Added `tools/build_macos.sh` (builds pinned SDL 3 or uses Homebrew SDL 3, links Metal via SDL 3, `CMAKE_OSX_DEPLOYMENT_TARGET=13.0`) and `tools/package_macos.sh` (creates self-contained `Astal.app` bundle with stripped `Contents/MacOS/astal`, bundled `Contents/Frameworks/libSDL3.0.dylib` via `install_name_tool`, docs, `licenses/`, `Info.plist`, ad-hoc `codesign`, zipped into `work/release/astal-macos-<arch>.zip`, scanned by `tools/package_check.py`).
   - Added `build-macos` job (`runs-on: macos-14`) to `.github/workflows/ci.yml` and updated `tools/check_runtime.py` to include `work/deps/SDL-macos/include`.
   - Note: Local dev host is Linux, so macOS execution is logged in `docs/HUMAN_CHECKS.md` for verification on real macOS hardware / GitHub Actions `macos-14`.
+
+## 2026-12-02 — Owner sign-off, merge and cleanup
+
+- The owner approved Milestone 3 exceptions A–E as is, so Milestone 3 is done.
+- `ai/astal-m2-continuation` was fast-forwarded into `master`, and the helper worktree was removed.
+- **Kept, ignored, under `work/astal/`:** `blocks.txt` (89,845 records), `gen/`, the Mednafen reference captures (`m3-ref-mednafen-*` and `m3-final/ref-*`, used by `tools/check_ref_parity.py`), the agent reports in `reports/`, and a working Wine prefix at `work/astal/wine-prefix`.
+- **Deleted:** old run outputs and diagnostics, broken Wine prefixes, stale builds, the old release and `mac-transfer` archives, and the evaluation-only saturnkit and saturn-recomp toolkits.
+- Wine: use `work/deps/wine/usr/lib/x86_64-linux-gnu/wine/wine` with `--wine-prefix work/astal/wine-prefix`.
+
