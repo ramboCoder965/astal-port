@@ -1,0 +1,8 @@
+# Natural game over: mode-05 game started at the R14 boss (stage-table ordinal 2) with one life.
+# Requires test writes 225:060B028A:0009,225:060B028E:0009,225:060B02A8:E205 (APT exit into mode 05),
+# 225:060DBCBA:0001,225:060DBCB6:0001,225:060DBCBE:0002 (stage-select start at ordinal 2) and
+# 225:060DBBE6:0000 (lives setting 0 = one life). Holding Right walks into the boss until HP reaches 0;
+# mode 05 state 5 then enters state 0x0c (R95 game over / continue). Idles there; run 9000 frames.
+0 0000 0000
+700 8000 0000
+4400 0000 0000

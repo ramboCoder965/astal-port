@@ -65,6 +65,20 @@ class CaptureMednafenTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_jump_cheats(mode=12)
 
+    def test_build_jump_cheats_appends_validated_pokes(self):
+        cht = build_jump_cheats(mode=5, pokes=('060DBCBA:0001', '060dbcbe:10'))
+        lines = cht.splitlines()
+        self.assertEqual(len(lines), 11)
+        self.assertIn('R A 2 B 0 060b02a8 e205', lines[5])
+        self.assertIn('R A 2 B 0 060dbcba 0001', lines[7])
+        self.assertIn('R A 2 B 0 060dbcbe 0010', lines[9])
+        only = build_jump_cheats(pokes=('060DBBBE:0001',)).splitlines()
+        self.assertEqual(len(only), 3)
+        self.assertIn('R A 2 B 0 060dbbbe 0001', only[1])
+        for bad in ('060DBBBF:0001', '05000000:0001', '060DBBBE:10000', 'nonsense'):
+            with self.assertRaises(ValueError):
+                build_jump_cheats(mode=5, pokes=(bad,))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,0 +1,14 @@
+# Power-on -> title -> GAME START (mode 05) with no further input. Requires the test-only write
+# 2100:060DBBBE:0001 (low word of the A0SYS stage-clear request longword 060dbbbc, never written by
+# the game itself), which makes mode 05 state 2 report every stage as cleared. All transitions
+# (next stage, R19/R29/R39/R49 interludes, CPT.BIN, R64, R96 ending, R97 credits, mode 09) are the
+# game's own mode-05 state machine. Run at least 60000 frames.
+0 0000 0000
+600 0800 0000
+604 0000 0000
+900 0800 0000
+904 0000 0000
+1200 0800 0000
+1204 0000 0000
+1500 0800 0000
+1504 0000 0000

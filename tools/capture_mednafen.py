@@ -15,12 +15,36 @@ ALLOWED_CODECS = ('cscd', 'png')
 ASTAL_3S_MEDNAFEN_ID = '5244769a766dc6904d11d897c87cf049'
 
 
-def build_jump_cheats(mode=None, round_num=None, stage_num=None):
-    """Build Mednafen ss.cht text for a hands-free post-boot jump via A0SYS kMode02OpeningIntro."""
+def parse_poke(text):
+    """Parse ADDR:VALUE (hex high-work-RAM word address, 16-bit hex value) into normalized strings."""
+    try:
+        addr_s, val_s = text.split(':')
+        addr = int(addr_s, 16)
+        val = int(val_s, 16)
+    except ValueError as exc:
+        raise ValueError(f'Invalid poke {text!r}; expected ADDR:VALUE in hex') from exc
+    if not (0x06000000 <= addr <= 0x060FFFFE) or addr & 1 or not (0 <= val <= 0xFFFF):
+        raise ValueError(f'Invalid poke {text!r}; need an even high-work-RAM word address and a 16-bit value')
+    return f'{addr:08x}', f'{val:04x}'
+
+
+def build_jump_cheats(mode=None, round_num=None, stage_num=None, pokes=()):
+    """Build Mednafen ss.cht text for a hands-free post-boot jump via A0SYS kMode02OpeningIntro.
+
+    pokes are extra constant (every-frame) 16-bit big-endian RAM writes given as ADDR:VALUE strings.
+    """
     if mode is None and (round_num is not None or stage_num is not None):
         mode = 6
-    if mode is None:
+    if mode is None and not pokes:
         return None
+    if mode is None:
+        lines = [f'[{ASTAL_3S_MEDNAFEN_ID}]']
+        for text in pokes:
+            addr, val = parse_poke(text)
+            lines.append(f'R A 2 B 0 {addr} {val} Poke {addr}')
+            lines.append('')
+        return '\n'.join(lines) + '\n'
+
     if not (0 <= int(mode) <= 9):
         raise ValueError(f'Invalid Astal mode {mode!r}; expected 0..9')
     entries = [
@@ -32,6 +56,9 @@ def build_jump_cheats(mode=None, round_num=None, stage_num=None):
         entries.append(('060dbb8a', f'{int(round_num) & 0xFFFF:04x}', f'Round {int(round_num)}'))
     if stage_num is not None:
         entries.append(('060dbb8c', f'{int(stage_num) & 0xFFFF:04x}', f'Stage {int(stage_num)}'))
+    for text in pokes:
+        addr, val = parse_poke(text)
+        entries.append((addr, val, f'Poke {addr}'))
     lines = [f'[{ASTAL_3S_MEDNAFEN_ID}]']
     for addr, val, label in entries:
         lines.append(f'R A 2 B 0 {addr} {val} {label}')
@@ -124,6 +151,7 @@ def run_capture(args):
         mode=getattr(args, 'jump_mode', None),
         round_num=getattr(args, 'jump_round', None),
         stage_num=getattr(args, 'jump_stage', None),
+        pokes=tuple(getattr(args, 'poke', None) or ()),
     )
     if cht_text is not None:
         cht_dir = mednafen_home / 'cheats'
@@ -248,6 +276,8 @@ def main(argv=None):
                         help='Optional hands-free mode-06 round number (060dbb8a)')
     parser.add_argument('--jump-stage', type=int, default=None,
                         help='Optional hands-free mode-06 stage number (060dbb8c)')
+    parser.add_argument('--poke', action='append', default=[], metavar='ADDR:VALUE',
+                        help='Extra constant big-endian 16-bit RAM cheat (hex word address and value); repeatable')
     args = parser.parse_args(argv)
     run_capture(args)
     return 0
