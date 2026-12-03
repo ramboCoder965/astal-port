@@ -946,6 +946,69 @@ void testWidescreenAndHudSplit(DualRunner &runner) {
     }
 }
 
+
+// 11. VDP2 sprite shadow ordering and priority (R14/R21/R23/R41 Mednafen reference parity): an MSB shadow darkens
+// the picture after colour calculation, and only when the shadow sprite is not below the top layer
+void testShadowAfterCcAndPriority(DualRunner &runner) {
+    VideoFixture fix;
+    fix.setCram(1, bgr555(31, 0, 0)); // NBG0 red (248,0,0)
+    fix.setCram(2, bgr555(0, 31, 0)); // sprite green (0,248,0)
+    for (uint32_t y = 0; y < kHeight; y++) {
+        std::fill_n(&fix.vram2[y * 512u], 320, 1u);
+    }
+    std::fill(fix.vram1.begin() + 0x10000, fix.vram1.begin() + 0x10080, 0x22u);
+    const uint16_t sysClip[16] = {0x0009, 0, 0, 0, 0, 0, 0, 0, 0, 0, 319, 223};
+    // Type 2 sprite data: bit 15 is the shadow bit; CMDCOLR 0x8000 gives every dot MSB=1 (an MSB shadow sprite)
+    const uint16_t msbSprite[16] = {0x0000, 0, 0x0080, 0x8000, 0x10000 / 8, (2u << 8) | 16u, 40, 40};
+    fix.writeVdp1Cmd(0, sysClip);
+    fix.writeVdp1Cmd(1, msbSprite);
+    fix.writeEndCmd(2);
+
+    // A: the sprite on top, colour calculated against NBG0 at ratio 16, then halved by its own MSB shadow
+    std::vector<uint32_t> swOut, gpuOut;
+    runner.renderBoth(
+        fix, 2,
+        [](Renderer &r) {
+            setupNbg0Bitmap(r, 0x0000, 0x0040); // CCCTL: SPCCEN
+            r.WriteVdp2Reg(0xE0, 0x0702);       // SPCTL: type 2, CC for priority <= 7
+            r.WriteVdp2Reg(0xF0, 0x0006);       // PRISA: S0 priority 6 (above NBG0's 4)
+            r.WriteVdp2Reg(0x100, 0x0010);      // CCRSA: S0 ratio 16
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 0, "MSB shadow after CC SW vs GPU");
+    const Rgb a = unpackPixel(swOut[45u * kWidth + 45u]);
+    // CC: R=(0*15+248*17)>>5=131, G=(248*15+0*17)>>5=116; then the shadow halves: (65,58,0)
+    require(a.r == 65 && a.g == 58 && a.b == 0, "MSB shadow was not applied after colour calculation");
+
+    // B: the shadow sprite below NBG0 (which takes shadows): NBG0 shows undarkened
+    runner.renderBoth(
+        fix, 2,
+        [](Renderer &r) {
+            setupNbg0Bitmap(r, 0x0000, 0x0000);
+            r.WriteVdp2Reg(0xE0, 0x0002); // SPCTL: type 2
+            r.WriteVdp2Reg(0xE2, 0x0101); // SDCTL: NBG0 takes shadows, transparent shadows on
+            r.WriteVdp2Reg(0xF0, 0x0002); // PRISA: S0 priority 2 (below NBG0's 4)
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 0, "Shadow below top layer SW vs GPU");
+    const Rgb b = unpackPixel(swOut[45u * kWidth + 45u]);
+    require(b.r == 248 && b.g == 0 && b.b == 0, "A shadow sprite below the top layer darkened it");
+
+    // C: the same sprite above NBG0: NBG0 is not shown there, the sprite is, darkened by its MSB
+    runner.renderBoth(
+        fix, 2,
+        [](Renderer &r) {
+            setupNbg0Bitmap(r, 0x0000, 0x0000);
+            r.WriteVdp2Reg(0xE0, 0x0002);
+            r.WriteVdp2Reg(0xE2, 0x0101);
+            r.WriteVdp2Reg(0xF0, 0x0006);
+        },
+        swOut, gpuOut);
+    checkMaxDelta(swOut, gpuOut, 0, "MSB shadow sprite on top SW vs GPU");
+    const Rgb c = unpackPixel(swOut[45u * kWidth + 45u]);
+    require(c.r == 0 && c.g == 124 && c.b == 0, "An MSB shadow sprite on top was not darkened");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -967,7 +1030,8 @@ int main(int argc, char **argv) {
         testFramePacer10MinuteWallTime();
         testIntegerScalingAndFitRects(runner);
         testWidescreenAndHudSplit(runner);
-        std::cout << "runtime_video: 10/10 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
+        testShadowAfterCcAndPriority(runner);
+        std::cout << "runtime_video: 11/11 tests passed (gpu=" << (runner.gpuReady ? "yes" : "no") << ")\n";
         return 0;
     } catch (const std::exception &ex) {
         std::cerr << "runtime_video: FAIL: " << ex.what() << "\n";
