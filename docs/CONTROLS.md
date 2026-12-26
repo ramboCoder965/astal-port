@@ -56,7 +56,7 @@ Only `{A, B, C}` are permuted by `0x060b835a`; D-pad, Start, and `L`/`R`/`X`/`Y`
 - **Player 1 D-Pad** (`0xF000`): Walk/run Left/Right, Look Up (`0x1000`), Crouch/Look Down (`0x2000`).
 - **Player 1 `L` (`0x0008`) / `R` (`0x0080`)**: Cycle Bird Command slot (`0..2`, `R11.BIN` `0x0603dce0..0x0603ddce`).
 - **Player 1 `X` (`0x0040`) / `Y` (`0x0020`) / `Z` (`0x0010`)**: Direct-select Bird Command (`X -> 1`, `Y -> 2`, `Z -> 0`, `R11.BIN` `0x0603e020..0x0603e0fa`).
-- **Player 1 `Start` (`0x0800`)**: Pause/Unpause (`0x060bece0`, toggles `0x060dbb74`; suppressed if `A+B+C` are held), skip cutscenes, menu confirm.
+- **Player 1 `Start` (`0x0800`)**: Pause/Unpause (`0x060bece0`: Start sets the request `0x060dbb74`, which becomes the paused state `0x060dbb68` a few frames later; suppressed if `A+B+C` are held), skip cutscenes, menu confirm.
 - **Soft Reset (`A+B+C+Start`)**: Checked on raw held `0x0700` + raw edge `0x0800` for **either Player 1 or Player 2** (`0x060b09c8..0x060b0a10`), setting `0x060dbba8 = 1`.
 - **Player 2 Bird Mode**: Any non-zero remapped P2 input (`0x060cf594`/`0x060cf596`) switches the Bird from AI to 2P control (`0x06052c80 = 3` in `R11.BIN` `0x0603e970`). After `1800` idle frames (~30s at 60 Hz), Bird reverts to AI (`0x0603e9ec`). P2 D-pad flies 8-way; P2 `Z` (`0x0010`) is checked in dive/attack (`0x0601a556`).
 

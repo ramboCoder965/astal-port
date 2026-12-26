@@ -838,7 +838,7 @@ Rebuilt `build/astal-windows/astal.exe` (177 MB, `89,347` blocks across `224` ge
   - `vhs_logo`: switches `kModeWord` `00 -> 02 -> 01` (`LOG.BIN`) once at boot.
   - `debug_display`: sets `kDebugDisplayWord` (`0x060dbb9e`) to `1` when enabled (`0` when turned off).
   - `unlock_stage_select`: sets `kSecretModeFlag` (`0x060dbbd0`) and `kStageSelectUnlockedFlag` (`0x060dbcb8`) to `1` in mode `08`.
-  - `jp_difficulty`: raises `kMaxHpByte`/`kCurrentHpByte` (`3 -> 5`) and keeps `kContinuesUsedLong` at `0` in modes `05`/`06`.
+  - `jp_difficulty`: raises `kMaxHpByte`/`kCurrentHpByte` (`3 -> 5`; **wrong bytes, corrected 2026-12-26: see "Pre-release work"**) and keeps `kContinuesUsedLong` at `0` in modes `05`/`06`.
 - Verified Linux (`build/astal-dev/astal`) and MinGW-w64 Windows (`build/astal-windows/astal.exe`) builds, `--list-features` on both platforms, and bit-exact all-off determinism on `boot.txt` (`900`f, `hash_log_sha256=60bc138fd483b71a101ee544610009ae7f1b21b34a7c27e9e7608b0633f909f7`, `work/astal/coverage-boot-ys279l69/report.json`) + Wine `--wine-reference` (`work/astal/coverage-boot-ct7hlxlh/report.json`) and `gameplay-probe.txt` (`3,600`f, `hash_log_sha256=0863fb587211cb87a0e9cf938b03409c772b8d8973c3ef0d827788ab623ca0ac`, `work/astal/coverage-gameplay-probe-wu3trdpl/report.json`).
 - Verified each of the 5 features individually ON via headless `--dump-ram`: `vhs_logo` (`mode=0001` @400f/600f), `alt_title` (`mode=0004` @1050f), `debug_display` (`dbg=0001` @400f), `unlock_stage_select` (`secret=1, stage_select=1` @1050f), and `jp_difficulty` (`cur_hp=5, max_hp=5, continues=0` @3600f).
 - Checked `which glslangValidator spirv-cross`: neither tool is installed in this environment, so GPU-backend shader (`video/shaders.inc`) regeneration for VDP2 colour calculation is deferred.
@@ -1389,3 +1389,22 @@ Graphics fix category: `Compatibility` / `Renderer parity` (opt-in wider view at
 - **Deleted:** old run outputs and diagnostics, broken Wine prefixes, stale builds, the old release and `mac-transfer` archives, and the evaluation-only saturnkit and saturn-recomp toolkits.
 - Wine: use `work/deps/wine/usr/lib/x86_64-linux-gnu/wine/wine` with `--wine-prefix work/astal/wine-prefix`.
 
+## Pre-release work (2026-12-26)
+
+### Corrections to earlier findings
+- **Health and lives.** `0x060dbd38` is the **bird's health**, `0x060dbd39` **Astal's health** and `0x060dbd3a` the **lives** (the pick-up code caps them at 3, 3 and 99). Earlier code took them for lives, current and maximum health, so `jp_difficulty` and `extra_lives` wrote the wrong bytes. A routine in every stage (`R14.BIN` `0x0600ea0a`) shares the health there is between the two, so 3 and 3 does not mean a new life: that is told by a lost life, no health, or the title screen (mode 8) before it.
+- **Pause.** `0x060dbb74` is only the *request* (Start was pressed). `0x060bece0` clears it a few frames later and sets `0x060dbb68` = 1, which is the paused state until Start again (`0x060beba0`). `DisallowInterpolation` used the request and so did not see a pause that lasted; it uses the state now.
+
+### Hooks
+- A conditional branch that is not taken does not end a translated block, so a lift placed right after one never runs. A hit is counted right after such a branch: `easy_mode` therefore hooks the hurt sound `0x060b7750` (r4 = 16 the bird, 17 Astal, 18 both), called right before or after the point is taken off, and knows the place by the return address and a hash of the code there (`tools/find_player_sites.py`, 229 places in 25 programs).
+- The title menu's rows are drawn by lifting `0x06025654` (`R94.BIN`) with the game's own text routine. Level Select is the game's stage select, cut short after the furthest level reached (`progress.ini`).
+- None of this runs in a movie, or changes anything with the options at their defaults: all 55 movies give the same per-frame hashes as before (`5f5caf0`).
+
+### Discs
+- `Astal (U)(Saturn)` `.mds`/`.mdf`: two tracks, 2,352 bytes a sector, no gap between them in the file. Every file on it matches the USA release; the images differ outside the files.
+- USA and Japanese key files that tell the releases apart: `CPT.BIN`, `R19SEQ.SND`, `R42SEQ.SND` (32 KB in all).
+- The Japanese voices are 29 `.P16` streams and 3 `.CPK` movies (248 MB), many longer than the USA files. They are served as sectors past the end of the disc (from 350,000), and the directory's records are changed as the game reads them; the game keeps the directory from its start, so a change of voices needs a reset. The movies are as long as the USA ones and stay in step.
+- With 5 points of health the display still shows 3: it has no room for more.
+
+### Release builds
+- `tools/build_portable.sh`: Zig 0.16 (Clang 21) with glibc 2.35, and for macOS 13 on arm64 and x86_64, linked with SDL's own framework; `-ffp-contract=off`, so that arm64 does the same sums. `rcodesign` joins the two and signs the app ad hoc. A build made with this host's GCC needs glibc 2.43 and runs on Ubuntu 26.04 only.

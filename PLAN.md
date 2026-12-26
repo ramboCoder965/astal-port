@@ -158,7 +158,7 @@ Add a Windows-only presentation and VDP renderer backend on D3D11 behind the sam
 
 ## Pre-release (owner directions, 2026-12-02)
 
-Polish only from here; no further substantial runtime work. The owner will confirm or extend these before work starts.
+Polish only from here; no further substantial runtime work. The owner declared this list final on 2026-12-26 and added: a content check for non-standard images, deleting the install, Quit, quick save and Continue, restarting from reached levels, and easy mode. **Done**; see `docs/STATUS.md`.
 
 1. **Installer in the menu.**
    - Detect any provided disc image or version: 1S/2S/3S `.cue`/`.zip`, the `.mdf/.mds` image, and a Japanese release once available.
@@ -166,14 +166,13 @@ Polish only from here; no further substantial runtime work. The owner will confi
    - Game data always lives in that folder.
    - Start from the existing first-run picker and the overlay `Disc -> Run disc installer...` (`port/disc_verify.h`, `port/frontend_sdl.cpp`).
 2. **Versioned GitHub release for every supported platform.**
-   - Linux x86_64 tarball or AppImage, Windows x86_64 zip (MinGW), and macOS arm64 `.app`. macOS needs the CI `macos-15` runner or a Mac.
+   - Linux x86_64 tarball, Windows x86_64 zip (MinGW), and a universal macOS `.app`, all built on the Linux host (`tools/build_portable.sh`): CI has no block database, so its builds only interpret the game.
    - Use `tools/package_release.py`, `tools/package_check.py` (no game data in artifacts) and `.github/workflows/ci.yml`.
 3. **Japanese vocals.**
    - If a Japanese disc is provided, extract its vocal audio into the install folder and add the related menu settings.
-   - **Blocked:** `versions/` holds only USA images (1S, 2S, 3S, and `Astal (U)(Saturn)` `.mdf`). Ask the owner to supply the Japanese disc.
 4. **Settings menu rework.**
    - Redo the non-standard settings menu and put every setting in it.
-   - Make all settings except difficulty reachable from any in-game pause; the pause flag is `kPauseFlagLong`, see `games/astal/src/astal_game.cpp`.
+   - Make all settings except difficulty reachable from any in-game pause; the paused state is `kPausedWord`, see `games/astal/src/astal_game.cpp`.
 
 ## Things only the owner can do
 

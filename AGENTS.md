@@ -6,7 +6,7 @@ Standing rules for any coding agent working in this repository. Read `PLAN.md` n
 
 A native Windows and Linux port of **Astal** (Sega Saturn, USA release) made by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a runtime that stands in for the Saturn's hardware. It is not an emulator wrapper and not a hand rewrite of the game.
 
-The sole supported release is **Astal (USA) (3S)**, per the owner. Other disc survey results are historical research only.
+The game played is **Astal (USA)**: 1S, 2S and 3S, whose data track is the same, and any other image whose files all match. A Japanese disc gives its voices only. Development and tests use 3S.
 
 ## Hard rules
 

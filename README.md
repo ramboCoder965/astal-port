@@ -2,13 +2,17 @@
 
 A native Windows, Linux, and macOS port of **Astal** (Sega Saturn, USA `1S` / `2S` / `3S` pressings) built by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a hardware-level runtime powered by [satrecomp](https://github.com/tmcleroy/satrecomp) and SDL 3.
 
-**No copyrighted game data, disc images, Saturn BIOS, or generated game code is included in this repository or in release archives.** You must supply your own legally obtained **Astal (USA) (3S)** disc image.
+**This repository holds no game data, disc images, Saturn BIOS or generated game code.** The release builds hold no files from the disc either, but they do contain the game's program code, translated to machine code for your computer: that is what makes them a native port. You need your own disc image of **Astal (USA)** to play.
 
 ---
 
 ## Supported Disc Images
 
-All three USA pressings of **Astal (USA)** (`1S`, `2S`, and `3S`) are supported in 2-track BIN/CUE format (`.cue` + `.bin` files, or a `.zip` archive containing them). Track 1 (all game code and data) is byte-identical across `1S`, `2S`, and `3S`; both tracks are verified by SHA-256:
+Any image of **Astal (USA)** can be installed: `.cue` with its `.bin` files, `.chd`, `.mds`/`.mdf`, `.iso`, `.bin`, `.img`, or a `.zip` of one.
+
+- A standard image (`1S`, `2S` or `3S`) is recognised by the SHA-256 of both tracks, below. Track 1, with all of the game, is the same on all three.
+- Any other image is looked at by its files. If a few small key files are right, you are asked whether to check every file on it in full; if all of them match, it is installed.
+- A **Japanese** disc (*Kisuishou Densetsu Astal*) cannot be played by itself, but its voices and songs can be added to the USA game.
 
 | Pressing | Track | Expected SHA-256 |
 |---|---|---|
@@ -17,21 +21,17 @@ All three USA pressings of **Astal (USA)** (`1S`, `2S`, and `3S`) are supported 
 | `2S` | Track 2 (Audio, 21,344,400 B) | `78ce7735aa40496b25f107b0fd8ff4bb894c109f06625e7cdad0a949ee0666bf` |
 | `3S` | Track 2 (Audio, 21,344,400 B) | `f183038bcb718d53055a2345ab6b169ce963d8fc3f3f39c8904c6cd8afa84e81` |
 
-### Supplying Your Disc Image
+### Installing
 
-1. **First-run setup (recommended):** Launch `astal` (Linux) or `astal.exe` (Windows) with no arguments. A native OS file dialog prompts you to select your `Astal (USA)` `.cue` file or `.zip` archive (`1S`, `2S`, or `3S`). Both tracks are verified against the SHA-256 hashes above; if a `.zip` archive is selected, its `.cue`/`.bin` tracks are extracted automatically to `<user_data>/disc/Astal-USA-<pressing>/`. The verified `.cue` path is saved in your per-user `settings.ini` so future launches boot straight into the game.
-2. **Command-line flag:**
-   - Linux: `./astal --disc "/path/to/Astal (USA) (3S).cue"` (or `.zip`)
-   - Windows: `astal.exe --disc "C:\path\to\Astal (USA) (3S).cue"` (or `.zip`)
-3. **Standalone verification:**
-   - `./astal --verify-disc "/path/to/Astal (USA) (1S).zip"` (exits `0` on verified `1S`/`2S`/`3S`, non-zero with a clear reason otherwise).
+1. **Start the game.** The first time, it asks where to keep its data:
+   - **This account:** `~/.local/share/astal` (Linux), `%APPDATA%\Astal` (Windows), `~/Library/Application Support/Astal` (macOS).
+   - **Portable:** a folder `AstalData` next to the program, to take along with it.
+2. **Choose your disc image.** It is checked and copied into that folder, with your settings and saves. The image you chose is not needed after that.
+3. **Japanese voices (optional):** `Settings > Game data > Install a disc...`, choose the Japanese disc, then `Settings > Audio > Voices`.
 
-Settings, save states, and extracted disc tracks are stored in your per-user folder:
-- **Linux / Steam Deck:** `~/.local/share/astal/settings.ini` (or `$XDG_DATA_HOME/astal/settings.ini`)
-- **Windows:** `%APPDATA%\Astal\settings.ini`
-- **macOS:** `~/Library/Application Support/Astal/settings.ini`
+`Settings > Game data > Delete installed data...` takes the disc and the voices out again, to make room or to install anew. Settings and saves stay.
 
-You can also run the disc installer at any time from the in-game overlay menu (**`Disc -> Run disc installer...`**) on Linux, Windows, and macOS to verify, extract, or switch between `1S`, `2S`, and `3S` disc images.
+From a terminal: `--install FILE` (with `--yes` to agree to the full check), `--delete-install`, `--portable`, `--verify-disc FILE`, or `--disc FILE` to play an image without installing it.
 
 ---
 
@@ -48,7 +48,7 @@ cd astal-linux-x86_64
 ```
 
 - Uses **Vulkan** by default (`--video gpu`); pass `--video software` for the software renderer.
-- **Steam Deck (SteamOS):** Add the extracted `astal` script as a Non-Steam Game in Desktop Mode (or launch from Game Mode). Native SDL 3 gamepad support works directly with Steam Deck controls, Vulkan is used automatically, and `Display -> Widescreen = 16:10` (`358x224`) or `4:3` integer scaling both work cleanly on the Deck's `1280x800` screen. Release binaries built in CI target `ubuntu-22.04` (glibc 2.35) for broad Linux and SteamOS compatibility.
+- **Steam Deck (SteamOS):** Add the extracted `astal` script as a Non-Steam Game in Desktop Mode (or launch from Game Mode). Native SDL 3 gamepad support works directly with Steam Deck controls, Vulkan is used automatically, and `Display -> Widescreen = 16:10` (`358x224`) or `4:3` integer scaling both work cleanly on the Deck's `1280x800` screen. The release build needs glibc 2.35 or newer (Ubuntu 22.04, SteamOS 3.5 and later).
 
 ### Windows (`astal-windows-x86_64.zip`)
 
@@ -57,20 +57,25 @@ Extract the zip archive and run `astal.exe`:
 - SDL 3.4.20 and zlib are statically linked into `astal.exe`; the required MinGW-w64 runtime DLLs (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`) are bundled alongside `astal.exe`.
 - Uses **Direct3D 12** by default (`--video gpu`); pass `--video d3d11` for the optional **Direct3D 11** backend, or `--video software` for the software renderer.
 
-### macOS (`astal-macos-arm64.zip` / `Astal.app`)
+### macOS (`astal-macos-universal.zip`)
 
-Extract `astal-macos-arm64.zip` (macOS 13.0+, Apple Silicon or Intel) and open **`Astal.app`** (or run `Astal.app/Contents/MacOS/astal` from Terminal):
+Unzip it and open **`Astal.app`** (macOS 13 or newer, Apple Silicon and Intel).
 
-- Uses **Metal** by default (`--video gpu`) via SDL 3; pass `--video software` for the software renderer.
-- `libSDL3.0.dylib` is bundled inside `Astal.app/Contents/Frameworks/`.
-- Because CI builds are ad-hoc signed, if macOS Gatekeeper warns on first launch, right-click `Astal.app` -> **Open** (or run `xattr -cr Astal.app`).
-- To build locally on a Mac: `./tools/setup_evaluation.sh && ./tools/build_macos.sh && ./tools/package_macos.sh`.
+- The app is not signed by a registered developer, so macOS refuses it the first time: allow it in System Settings > Privacy & Security > **Open Anyway**, or run `xattr -cr Astal.app`.
+- If you want it portable, move the app out of Downloads first: macOS runs a freshly downloaded app from a read-only place.
+- Uses **Metal**; `--video software` is the software renderer.
 
 ---
 
 ## Controls
 
-Open the in-game overlay menu at any time with **`Esc`**, **`F1`**, or **`Select + Start`** / **`L3`** on a gamepad.
+**Pausing the game opens the menu**, with the quick save, all settings and save states. It also opens at any time with **`Esc`**, **`F1`**, or **`Select + Start`** / **`L3`** on a gamepad.
+
+On the title screen:
+
+- **Continue** goes back to your quick save (shown once there is one).
+- **Level Select** starts from any level you have reached (shown once you have got past the first).
+- **Quit** closes the game.
 
 - **Default Gamepad Mapping (Action-Based, Type 0):**
   - **Jump / High-Speed Flight (`C`):** South (`Cross` / `A`)
@@ -101,18 +106,27 @@ Every enhancement defaults to **Off** so the out-of-the-box experience matches o
 ### Audio
 - **Master volume**, **CD audio volume**, **Sound chip volume** (`0%`–`100%`; `100%` default is bit-exact pass-through)
 
+- **Voices:** `English` (default) or `Japanese`, once a Japanese disc is installed
+
+### Difficulty (on the title screen only)
+- **Easy mode:** two hits cost what one does in the original, for Astal and the bird
+- **Japanese difficulty:** 5 points of health and unlimited continues, as in the Japanese release. The game's own health display has room for 3, and shows 3 until fewer are left.
+- **Game difficulty** and **Starting lives**
+
+### Gameplay
+- **Pause menu** and **Title menu:** `Original` for the game's own alone
+- **Run-ahead:** less input latency
+
 ### Extras (all Off by default)
 - **Alternate title screen:** Boots into the unused alternate title screen (`TIT.BIN`, mode `04`) with full stage/boss/cutscene select and extended sound test
 - **Alternate VHS Sega logo:** Plays the unused alternate Sega logo (`LOG.BIN`, mode `01`) on boot
 - **Developer debug display:** Toggles the resident debug overlay live
 - **Unlock Secret Mode and Stage Select:** Enables Secret Mode and Stage Select on the normal title screen without entering the two-controller button codes
-- **Japanese difficulty:** Enables the Japanese release's 5 life points and unlimited continues
 - **Skip opening logos:** Skips `APT.BIN` and soft-reset logos straight to the title screen
-- **Save states:** Save and load state slots from the overlay menu
 
 ### Useful Command-Line Options
-- `--disc <path>` — Launch with the specified `.cue` disc image
-- `--verify-disc <path>` — Verify a `.cue` disc image against Astal (USA) (3S) SHA-256 hashes and exit
+- `--disc <path>` — Play this disc image without installing it
+- `--verify-disc <path>` — Verify a `.cue` disc image against the known SHA-256 hashes and exit
 - `--video gpu|d3d11|software` — Choose SDL GPU (Vulkan/D3D12), Windows Direct3D 11 (`d3d11`), or software renderer
 - `--widescreen` / `--aspect 16:9|16:10|4:3` — Launch in widescreen
 - `--features key=val,...` — Override feature settings (e.g. `--features frame_rate=120,vsync=On`)
@@ -134,10 +148,16 @@ CMAKE_PREFIX_PATH="$(pwd)/work/deps/SDL" make
 # 3. Cross-build Windows port
 ./tools/build_windows.sh
 
-# 4. Run tests and build release archives
+# 4. Build for other people's machines (Zig 0.16 in work/deps/zig; for macOS also SDL's .dmg, unpacked to work/deps/SDL-dmg)
+./tools/build_portable.sh linux
+./tools/build_portable.sh macos-arm64 && ./tools/build_portable.sh macos-x86_64
+
+# 5. Run tests and build release archives
 python3 -m unittest discover -s tools -p 'test_*.py'
 python3 tools/check_runtime.py
-python3 tools/package_release.py --verify-disc-dir work/disc/3S
+python3 tools/package_release.py --verify-disc-dir work/disc/3S \
+    --linux-build build/portable-linux/astal --sdl-lib-dir build/portable-linux/SDL/lib \
+    --macos-build build/portable-macos-arm64/astal --macos-build build/portable-macos-x86_64/astal
 ```
 
 ---

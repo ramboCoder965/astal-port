@@ -8,9 +8,10 @@ The selected toolkit's complete component notices are in `third_party/eval/satre
 
 Every release archive includes `LICENSE` (GPL-3.0-only), this `THIRD_PARTY_NOTICES.md`, and the component license texts under `licenses/`:
 
-- **SDL 3.4.20** (zlib license, Copyright (C) 1997-2026 Sam Lantinga) — dynamically bundled as `lib/libSDL3.so.0` on Linux, statically linked on Windows. See `licenses/SDL3-zlib.txt`.
+- **SDL 3.4.20** (zlib license, Copyright (C) 1997-2026 Sam Lantinga) — bundled as `lib/libSDL3.so.0` on Linux and as SDL's own `SDL3.framework` on macOS, statically linked on Windows. See `licenses/SDL3-zlib.txt`.
 - **zlib 1.3.1** (zlib license, Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler) — linked via system `libz.so.1` on Linux, statically linked on Windows. See `licenses/zlib.txt`.
 - **libchdr** (`47d7941`, BSD-3-Clause, Copyright Romain Tisserand, with its bundled public-domain LZMA SDK, BSD-3-Clause Zstandard, and public-domain/MIT `dr_flac` decoders) — compiled into the executable for `.chd` disc support. See `licenses/libchdr-BSD-3-Clause.txt`.
+- **LLVM libc++, libc++abi, libunwind and compiler-rt** (Linux and macOS releases only, statically linked by Zig) — Apache-2.0 with LLVM Exceptions. See `licenses/LLVM-Apache-2.0-with-exceptions.txt`.
 - **MinGW-w64 / GCC runtime libraries** (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`, Windows release only) — GPL-3.0 with GCC Runtime Library Exception 3.1 / MinGW-w64 winpthreads license. See `licenses/GCC-Runtime-Library-Exception-3.1.txt`.
 
 No optional launcher binary, Dear ImGui, Inter font, flag-icons, slang-shaders, or `librashader` shared library are distributed in the game release archives. Corresponding GPL-3.0 source code for the port and its patches is available in this repository alongside the pinned upstream revisions in `tools/setup_evaluation.sh`.

@@ -106,7 +106,7 @@ B and C share a root cause: a bus-accurate CPU timing model would remove them. I
      - `Alternate VHS Sega logo`: plays unused `LOG.BIN` (`mode 01`) on startup.
      - `Developer debug display`: toggles resident debug text & VBlank/HCNT bar live.
      - `Unlock Secret Mode and Stage Select`: unlocks Secret Mode & Stage Select on the normal title screen without entering the two-controller codes.
-     - `Japanese difficulty`: grants 5 life points on the HUD and unlimited continues.
+     - `Japanese difficulty` (now under Difficulty): 5 points of health and unlimited continues.
      - `Skip opening logos`: skips `APT.BIN` and soft-reset `R91.BIN` straight to the title screen.
      - **Save states**: save and load a state in gameplay via the overlay menu (`Save state` / `Load state`) and confirm clean restoration.
 
@@ -115,10 +115,10 @@ B and C share a root cause: a bus-accurate CPU timing model would remove them. I
 - **Release archives built locally** (untracked under `work/release/`):
   - Linux: `work/release/astal-linux-x86_64.tar.gz` (`./astal` wrapper script + stripped `bin/astal` + bundled `lib/libSDL3.so.0` + docs & `licenses/`).
   - Windows: `work/release/astal-windows-x86_64.zip` (stripped `astal.exe` with static SDL3 & zlib + `libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll` + docs & `licenses/`).
-  - Note: Local Linux archive was built on this host (`GLIBC_2.43`); for Steam Deck / SteamOS and older Linux distros, use the GitHub Actions `.github/workflows/ci.yml` `ubuntu-22.04` (`GLIBC_2.35`) release build artifact.
+  - The Linux archive is built for glibc 2.35 (`tools/build_portable.sh linux`), so it runs on Ubuntu 22.04, SteamOS 3.5 and later.
 - **What to check**:
   1. **Clean Windows machine**: Copy only `astal-windows-x86_64.zip` and `Astal (USA) (3S).cue` + `.bin` files to a clean Windows 10/11 PC (without MinGW/dev tools). Extract, run `astal.exe`, select the 3S `.cue` via the first-run dialog, and confirm it boots into gameplay with Direct3D 12 and sound.
-  2. **Steam Deck (SteamOS)**: Extract the `ubuntu-22.04` CI `astal-linux-x86_64.tar.gz` archive on Steam Deck, add `./astal` as a Non-Steam Game, supply the 3S disc image, and confirm Vulkan rendering, native Deck controls, and `16:10` (`358x224`) / `4:3` scaling in Game Mode.
+  2. **Steam Deck (SteamOS)**: Extract the release's `astal-linux-x86_64.tar.gz` on Steam Deck, add `./astal` as a Non-Steam Game, supply the 3S disc image, and confirm Vulkan rendering, native Deck controls, and `16:10` (`358x224`) / `4:3` scaling in Game Mode.
   3. **Verify `VISUAL TEST` is removed**: Confirm the temporary `VISUAL TEST` menu item is no longer shown on the title screen (`ASTAL_ENABLE_VISUAL_TEST 0`).
 
 ## Milestone 9 — Optional Direct3D 11 Backend (Windows)
@@ -131,11 +131,16 @@ B and C share a root cause: a bus-accurate CPU timing model would remove them. I
   1. Confirm `--video d3d11` renders pixel-identically to `--video gpu` (D3D12) with smooth presentation, clean resizing/fullscreen switching, and working VSync toggle.
   2. Confirm no artifacts on HUD overlays, in-game pause menu, widescreen action stages, or pillarboxed boss arenas/cutscenes.
 
-## macOS Port & In-Game Settings Disc Installer Check
+## Release candidate (Ubuntu, Windows, macOS)
 
-- **In-game Settings Disc Installer (Linux, Windows, macOS)**:
-  1. Launch the port and open the overlay menu (`Esc` / `F1` / `Select + Start` / `L3`).
-  2. Navigate to **`Disc -> Run disc installer...`** and select an `Astal (USA) (1S)`, `(2S)`, or `(3S)` `.cue` or `.zip` file.
-  3. Confirm it verifies both tracks by SHA-256 (extracting `.zip` to `<user_data>/disc/Astal-USA-<pressing>/`), saves the verified path in `settings.ini`, and shows `"Installed Astal (USA) (<pressing>). Restart to use the new disc."`.
-- **macOS (`Astal.app`, Metal via SDL 3)** — note: the dev host is Linux, so macOS builds are compiled/packaged by GitHub Actions (`macos-14` job in `.github/workflows/ci.yml`) or locally on a Mac via `./tools/build_macos.sh && ./tools/package_macos.sh`:
-  1. Extract `astal-macos-arm64.zip` on a Mac (macOS 13.0+), open `Astal.app`, supply a `1S`/`2S`/`3S` `.cue` or `.zip` via the first-run picker, and confirm Metal rendering (`--video gpu`), audio, controller input, `~/Library/Application Support/Astal/settings.ini` persistence, and `Disc -> Run disc installer...`.
+Take the archive for each system from the GitHub release. Everything here was run headless; what needs a person is how it looks, sounds and feels, and the real file dialogs.
+
+1. **First start.** Choose where the data goes (try Portable once), then your disc image in the system's file dialog. The game starts.
+   - macOS: allow the app first (System Settings > Privacy & Security > Open Anyway). **The macOS build has not been played by anyone yet.** Look at picture, sound and controllers.
+2. **Pause.** Start (or Enter) pauses and opens the menu; Resume, Start and Esc go on with the game. Quick save, then Return to title, then Continue: you are back at the same moment, paused.
+3. **Settings.** Every page is easy to read at your window size and in full screen. Difficulty shows on the title screen only.
+4. **Level Select** after reaching the second level; **Quit** closes the game.
+5. **Easy mode:** two hits cost one point of health. Falls and other instant losses are as before.
+6. **Japanese voices:** install the Japanese disc (Settings > Game data), choose Voices: Japanese, Reset game. Listen to the opening, the story scenes, a boss (R43), a stage clear and the ending.
+7. **Delete installed data**, then install again. Settings, saves and progress are still there.
+8. With **Japanese difficulty** the health display shows 3 of the 5 points until fewer are left. Is that good enough?
