@@ -1,9 +1,13 @@
 name: Release smoke test
 
 # Starts the published builds on clean machines, without any disc: that they load, and know their options.
+# (when this file changes: the newest release's)
 on:
   release:
     types: [published]
+  push:
+    branches: [master]
+    paths: ['.github/workflows/release-smoke.yml']
 
 permissions:
   contents: read
@@ -20,7 +24,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "${{ github.event.release.tag_name }}" --repo "$GITHUB_REPOSITORY" --pattern 'astal-macos-*.zip'
+          TAG="${{ github.event.release.tag_name }}"
+          [ -n "$TAG" ] || TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName')
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'astal-macos-*.zip'
           ditto -x -k astal-macos-*.zip .
           codesign --verify --deep --strict --verbose=2 Astal.app
           lipo -info Astal.app/Contents/MacOS/astal
@@ -36,7 +42,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "${{ github.event.release.tag_name }}" --repo "$GITHUB_REPOSITORY" --pattern 'astal-linux-*.tar.gz'
+          TAG="${{ github.event.release.tag_name }}"
+          [ -n "$TAG" ] || TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName')
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'astal-linux-*.tar.gz'
           tar -xzf astal-linux-*.tar.gz
           ./astal-linux-x86_64/astal --list-features
           mkdir -p "$HOME/bin" && ln -s "$PWD/astal-linux-x86_64/astal" "$HOME/bin/astal" && "$HOME/bin/astal" --list-features > /dev/null
@@ -48,6 +56,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "${{ github.event.release.tag_name }}" --repo "$GITHUB_REPOSITORY" --pattern 'astal-windows-*.zip'
-          unzip -q astal-windows-*.zip
+          TAG="${{ github.event.release.tag_name }}"
+          [ -n "$TAG" ] || TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName')
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'astal-windows-*.zip'
+          powershell -NoProfile -Command "Expand-Archive astal-windows-x86_64.zip ."
           ./astal-windows-x86_64/astal.exe --list-features
