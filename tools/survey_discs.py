@@ -139,9 +139,13 @@ def main():
         if output == source or source in output.parents:
             parser.error('Outputs must not be inside versions')
     result = {}
-    for pressing in ('1S', '2S', '3S'):
-        name = f'Astal (USA) ({pressing})'
+    pressings = [(p, f'Astal (USA) ({p})') for p in ('1S', '2S', '3S')]
+    pressings += [('JP-3A', 'Kisuishou Densetsu Astal (Japan) (3A)'),
+                  ('JP-1M4M', 'Kisuishou Densetsu Astal (Japan) (1M, 4M)')]
+    for pressing, name in pressings:
         folder = args.versions / name
+        if not folder.is_dir():
+            continue
         tracks = sorted(folder.glob('*.bin'))
         cue = folder / (name + '.cue')
         expected = ('CATALOG 0000000000000\n'
