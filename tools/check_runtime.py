@@ -71,7 +71,9 @@ def main():
         build_and_run(root, build, link, core, flags, output, 'runtime_input.cpp', 'runtime_input',
                       wine=args.wine, wine_prefix=args.wine_prefix, video_driver='dummy')
     if args.test in ('all', 'disc'):
-        build_and_run(root, build, link, core, flags, output, 'runtime_disc.cpp', 'runtime_disc',
+        reader = [item for item in objects if any(f'/port/{part}.cpp.' in item for part in
+                                                  ('data_dir', 'disc_files', 'disc_image', 'installer'))]
+        build_and_run(root, build, link, core + reader, flags, output, 'runtime_disc.cpp', 'runtime_disc',
                       wine=args.wine, wine_prefix=args.wine_prefix, video_driver='dummy')
 
 

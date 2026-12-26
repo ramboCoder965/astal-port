@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Synthetic unit tests for two-track SHA-256 disc verification (1S/2S/3S, .cue & .zip) and settings caching.
+#include "disc_files.h"
+#include "disc_image.h"
 #include "disc_verify.h"
+#include "installer.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -132,6 +135,70 @@ void WriteTestZip(const std::filesystem::path &zipPath,
     f.write(reinterpret_cast<const char *>(out.data()), static_cast<std::streamsize>(out.size()));
 }
 
+// An .iso of one folder with the files given, each from a sector of its own
+std::string TestIso(const std::vector<std::pair<std::string, std::string>> &files) {
+    const auto both = [](std::string &to, size_t at, uint32_t v) {
+        for (size_t i = 0; i < 4; i++) {
+            to[at + i] = to[at + 7 - i] = static_cast<char>(v >> (8 * i));
+        }
+    };
+    const auto record = [&](const std::string &name, uint32_t lba, uint32_t size, bool folder) {
+        std::string rec((33 + name.size() + 1) & ~size_t{1}, '\0');
+        rec[0] = static_cast<char>(rec.size());
+        both(rec, 2, lba);
+        both(rec, 10, size);
+        rec[25] = folder ? 2 : 0;
+        rec[32] = static_cast<char>(name.size());
+        rec.replace(33, name.size(), name);
+        return rec;
+    };
+    std::string directory = record(std::string(1, '\0'), 17, 2048, true) + record(std::string(1, '\1'), 17, 2048, true), data;
+    uint32_t next = 18;
+    for (const auto &[name, content] : files) {
+        directory += record(name + ";1", next, static_cast<uint32_t>(content.size()), false);
+        std::string padded = content;
+        padded.resize((content.size() + 2047) / 2048 * 2048);
+        data += padded;
+        next += static_cast<uint32_t>(padded.size() / 2048);
+    }
+    directory.resize(2048);
+    std::string descriptor(2048, '\0');
+    descriptor[0] = 1;
+    descriptor.replace(1, 5, "CD001");
+    const std::string root = record(std::string(1, '\0'), 17, 2048, true);
+    descriptor.replace(156, root.size(), root);
+    std::string iso(16 * 2048, '\0');
+    iso.replace(0, 16, "SEGA SEGASATURN ");
+    return iso + descriptor + directory + data;
+}
+
+// An .mds of a data track and an audio track, `sectors` long each, with nothing between them in the .mdf
+std::string TestMds(uint32_t sectors) {
+    std::string mds(0x58 + 24 + 2 * 0x50 + 16, '\0');
+    const auto le = [&](size_t at, uint32_t v, size_t bytes) {
+        for (size_t i = 0; i < bytes; i++) {
+            mds[at + i] = static_cast<char>(v >> (8 * i));
+        }
+    };
+    mds.replace(0, 16, "MEDIA DESCRIPTOR");
+    le(0x14, 1, 2);
+    le(0x50, 0x58, 4);
+    le(0x58 + 10, 2, 1);
+    le(0x58 + 20, 0x70, 4);
+    for (uint32_t t = 0; t < 2; t++) {
+        const size_t block = 0x70 + t * 0x50, extra = 0x70 + 2 * 0x50 + t * 8;
+        le(block, t ? 0xA9 : 0xAA, 1);
+        le(block + 4, t + 1, 1);
+        le(block + 0x0C, static_cast<uint32_t>(extra), 4);
+        le(block + 0x10, 2352, 2);
+        le(block + 0x24, t * (sectors + 150), 4);
+        le(block + 0x28, t * sectors * 2352, 4);
+        le(extra, 150, 4);
+        le(extra + 4, sectors, 4);
+    }
+    return mds;
+}
+
 } // namespace
 
 int main() {
@@ -256,6 +323,73 @@ int main() {
     WriteBytes(tmp / "Astal (USA) (1S) (Track 2).bin", t2Data1S + "!");
     Check(!port::IsDiscCacheValid(settingsPath.string(), cue1S.string()),
           "settings_cache_invalidated_on_size_change");
+
+    // Files in place of the disc's own: only while they are used, longer ones too, and the rest untouched
+    {
+        const std::string first(3000, 'A'), second(100, 'B'), longer(5000, 'J');
+        WriteBytes(tmp / "small.iso", TestIso({{"FIRST.P16", first}, {"SECOND.BIN", second}}));
+        fs::create_directories(tmp / "replace", ec);
+        WriteBytes(tmp / "replace" / "FIRST.P16", longer);
+        WriteBytes(tmp / "replace" / "OTHER.P16", longer);
+        port::DiscFiles disc;
+        Check(disc.Open((tmp / "small.iso").string()), "open_iso");
+        std::vector<uint8_t> data;
+        Check(disc.Read("FIRST.P16", data) && std::string(data.begin(), data.end()) == first, "read_iso_file");
+        uint8_t before[2048], during[2048], after[2048], sector[2048];
+        Check(disc.ReadDataSector(150 + 17, before) && disc.AddReplacements(tmp / "replace") == 1 && disc.ReadDataSector(150 + 17, sector) &&
+                  memcmp(before, sector, 2048) == 0,
+              "replacements_unused_by_default");
+        disc.UseReplacements(true);
+        // (the first file's record comes after the folder's own two, of 34 bytes each)
+        const uint8_t *rec = during + 68;
+        const auto le = [](const uint8_t *at) { return at[0] | at[1] << 8 | at[2] << 16 | static_cast<uint32_t>(at[3]) << 24; };
+        const auto be = [](const uint8_t *at) { return at[3] | at[2] << 8 | at[1] << 16 | static_cast<uint32_t>(at[0]) << 24; };
+        Check(disc.ReadDataSector(150 + 17, during) && le(rec + 10) == 5000 && be(rec + 14) == 5000 && le(rec + 2) == be(rec + 6) && le(rec + 2) > 300000,
+              "replacement_in_directory");
+        Check(memcmp(before + 68 + rec[0], during + 68 + rec[0], 2048 - 68 - rec[0]) == 0, "other_records_untouched");
+        Check(disc.ReadDataSector(150 + le(rec + 2) + 2, sector) && sector[0] == 'J' && sector[5000 - 4096 - 1] == 'J' && sector[5000 - 4096] == 0,
+              "replacement_last_sector");
+        Check(!disc.ReadDataSector(150 + le(rec + 2) + 3, sector), "nothing_past_replacement");
+        disc.UseReplacements(false);
+        Check(disc.ReadDataSector(150 + 17, after) && memcmp(before, after, 2048) == 0, "replacements_switched_off");
+        Check(port::ReleaseOf(disc) == port::DiscRelease::Unknown, "other_disc_is_unknown");
+    }
+    // An .mds and its .mdf
+    {
+        std::string mdf;
+        for (int i = 0; i < 8; i++) {
+            mdf += std::string(2352, static_cast<char>('0' + i));
+        }
+        WriteBytes(tmp / "pair.mds", TestMds(4));
+        WriteBytes(tmp / "pair.mdf", mdf);
+        port::DiscImage image;
+        uint8_t sector[2352];
+        Check(image.Open((tmp / "pair.mds").string()) && image.Tracks().size() == 2, "open_mds");
+        Check(image.Tracks().size() == 2 && image.Tracks()[1].audio && image.Tracks()[1].startFAD == 150 + 154 &&
+                  image.ReadRaw(image.Tracks()[1], 2, sector) && sector[0] == '6',
+              "mds_second_track");
+        port::DiscImage byData, cut;
+        Check(byData.Open((tmp / "pair.mdf").string()) && byData.Tracks().size() == 2, "open_mdf_by_its_mds");
+        WriteBytes(tmp / "cut.mds", TestMds(4));
+        WriteBytes(tmp / "cut.mdf", mdf.substr(0, 5000));
+        Check(!cut.Open((tmp / "cut.mds").string()), "reject_cut_mdf");
+    }
+    // Installing: nothing is left behind by a disc that is refused; deleting takes only what the installer made
+    {
+        const fs::path data = tmp / "data";
+        port::InstallerUi ui;
+        ui.ask = [](const std::string &, const std::string &, const std::vector<std::string> &) { return 0; };
+        ui.tell = [](const std::string &, const std::string &) {};
+        ui.progress = [](const std::string &, double) { return true; };
+        Check(port::InstallDisc((tmp / "small.iso").string(), data, ui).kind == port::InstallResult::Failed && fs::is_empty(data, ec), "refuse_other_disc");
+        fs::create_directories(data / "disc", ec);
+        WriteBytes(port::InstalledCue(data), "x");
+        WriteBytes(data / "disc" / "mine.txt", "x");
+        WriteBytes(data / "backup.bin", "x");
+        std::string error;
+        Check(port::DeleteInstall(data, error) == 1 && error.empty() && fs::exists(data / "disc" / "mine.txt") && fs::exists(data / "backup.bin"),
+              "delete_only_installed");
+    }
 
     fs::remove_all(tmp, ec);
     return g_failed == 0 ? 0 : 1;

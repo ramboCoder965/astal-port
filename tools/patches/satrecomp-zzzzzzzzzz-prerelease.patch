@@ -1,0 +1,2905 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 16bff8f..98a401f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -59,7 +59,7 @@ target_sources(${GAME} PRIVATE
+     ${GAME_SOURCES}
+     ${PLATFORM_SOURCES}
+     port/main.cpp port/touch.cpp
+-    port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp
++    port/data_dir.cpp port/installer.cpp port/setup.cpp port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp
+     port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+     video/renderer.cpp video/regs.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp
+     sound/chip.cpp sound/m68k.cpp sound/state.cpp
+@@ -73,7 +73,8 @@ target_compile_definitions(${GAME} PRIVATE SATRECOMP_OWN_MACHINE "SATRECOMP_COMB
+ target_include_directories(${GAME} PRIVATE runtime port "${WORK_DIR}/gen")
+ target_link_libraries(${GAME} PRIVATE SDL3::SDL3 ZLIB::ZLIB)
+ if (WIN32)
+-    target_sources(${GAME} PRIVATE video/gpu_d3d11.cpp)
++    enable_language(RC)
++    target_sources(${GAME} PRIVATE video/gpu_d3d11.cpp port/windows.rc)
+     target_link_libraries(${GAME} PRIVATE d3d11 dxgi d3dcompiler_47)
+ endif ()
+ if (ANDROID)
+@@ -129,7 +130,7 @@ add_subdirectory("${YMIR_DIR}/libs/ymir-core" ymir-core EXCLUDE_FROM_ALL)
+     add_executable(${GAME}-ref
+         ${GAME_SOURCES}
+         port/main.cpp port/touch.cpp
+-        port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp
++        port/data_dir.cpp port/installer.cpp port/setup.cpp port/disc_files.cpp port/disc_image.cpp port/soundtrack.cpp port/decoders.cpp
+         port/video_stats.cpp
+         port/frontend_sdl.cpp port/shading.cpp port/menu.cpp port/pictures.cpp port/hud.cpp recomp-common/menu.cpp recomp-common/settings.cpp
+         video/renderer.cpp video/regs.cpp video/ymir_adapter.cpp video/layers.cpp video/vdp1.cpp video/raster.cpp video/gpu.cpp
+diff --git a/port/data_dir.cpp b/port/data_dir.cpp
+new file mode 100644
+index 0000000..4a5465f
+--- /dev/null
++++ b/port/data_dir.cpp
+@@ -0,0 +1,121 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "data_dir.h"
++
++#include <SDL3/SDL.h>
++
++#include <cstdio>
++#include <cstdlib>
++#include <system_error>
++
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#elif defined(__APPLE__)
++#include <mach-o/dyld.h>
++#endif
++
++namespace port {
++
++namespace fs = std::filesystem;
++
++fs::path ProgramFile() {
++    std::error_code ec;
++#ifdef _WIN32
++    std::wstring name(32768, L'\0');
++    name.resize(GetModuleFileNameW(nullptr, name.data(), static_cast<DWORD>(name.size())));
++    return fs::path(name);
++#elif defined(__APPLE__)
++    std::string name(4096, '\0');
++    uint32_t size = static_cast<uint32_t>(name.size());
++    if (_NSGetExecutablePath(name.data(), &size) != 0) {
++        return {};
++    }
++    return fs::weakly_canonical(fs::path(name.c_str()), ec);
++#else
++    return fs::read_symlink("/proc/self/exe", ec);
++#endif
++}
++
++fs::path ProgramFolder() {
++    const fs::path folder = ProgramFile().parent_path();
++#ifdef __APPLE__
++    // (Astal.app/Contents/MacOS/astal: beside the .app)
++    if (folder.filename() == "MacOS" && folder.parent_path().filename() == "Contents") {
++        return folder.parent_path().parent_path().parent_path();
++    }
++#elif !defined(_WIN32)
++    // (the release's bin/astal, started by the script above it)
++    if (folder.filename() == "bin") {
++        return folder.parent_path();
++    }
++#endif
++    return folder;
++}
++
++fs::path AccountDataDir() {
++#ifdef _WIN32
++    if (const char *appdata = std::getenv("APPDATA"); appdata && *appdata) {
++        return fs::path(appdata) / "Astal";
++    }
++    return "Astal";
++#elif defined(__APPLE__)
++    if (const char *home = std::getenv("HOME"); home && *home) {
++        return fs::path(home) / "Library" / "Application Support" / "Astal";
++    }
++    return "Astal";
++#else
++    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
++        return fs::path(xdg) / "astal";
++    }
++    if (const char *home = std::getenv("HOME"); home && *home) {
++        return fs::path(home) / ".local" / "share" / "astal";
++    }
++    return "astal";
++#endif
++}
++
++fs::path PortableDataDir() {
++    return ProgramFolder() / "AstalData";
++}
++
++bool IsPortable() {
++    std::error_code ec;
++    return fs::is_directory(PortableDataDir(), ec);
++}
++
++fs::path UserDataDir() {
++    return IsPortable() ? PortableDataDir() : AccountDataDir();
++}
++
++bool CanWriteTo(const fs::path &folder) {
++    std::error_code ec;
++    fs::create_directories(folder, ec);
++    const fs::path probe = folder / ".astal-write-test";
++    FILE *file = std::fopen(probe.string().c_str(), "wb");
++    if (!file) {
++        return false;
++    }
++    const bool ok = std::fputc('x', file) != EOF;
++    std::fclose(file);
++    fs::remove(probe, ec);
++    return ok;
++}
++
++bool StartAgain(const std::vector<std::string> &arguments) {
++    std::vector<std::string> words = {ProgramFile().string()};
++    words.insert(words.end(), arguments.begin(), arguments.end());
++    std::vector<const char *> args;
++    for (const std::string &word : words) {
++        args.push_back(word.c_str());
++    }
++    args.push_back(nullptr);
++    SDL_Process *process = SDL_CreateProcess(args.data(), false);
++    if (!process) {
++        fprintf(stderr, "Cannot start Astal again: %s\n", SDL_GetError());
++        return false;
++    }
++    SDL_DestroyProcess(process); // (it goes on running)
++    return true;
++}
++
++} // namespace port
+diff --git a/port/data_dir.h b/port/data_dir.h
+new file mode 100644
+index 0000000..b3162c1
+--- /dev/null
++++ b/port/data_dir.h
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Where the player's own files are (settings, saves, the installed game data): a folder of the user's account, or,
++// for a copy kept whole on a stick or in a folder, "AstalData" next to the program.
++#pragma once
++
++#include <filesystem>
++#include <string>
++#include <vector>
++
++namespace port {
++
++// The program's own file, and the folder it was unpacked to (above bin/ on Linux; where the .app is on macOS)
++std::filesystem::path ProgramFile();
++std::filesystem::path ProgramFolder();
++
++std::filesystem::path AccountDataDir();
++std::filesystem::path PortableDataDir();
++// The portable folder where there is one, otherwise the account's
++std::filesystem::path UserDataDir();
++bool IsPortable();
++// Whether a file can be made in a folder (which is made if need be)
++bool CanWriteTo(const std::filesystem::path &folder);
++
++// Starts the program again, by itself, with these arguments
++bool StartAgain(const std::vector<std::string> &arguments);
++
++} // namespace port
+diff --git a/port/disc_files.cpp b/port/disc_files.cpp
+index 1d82976..7af4770 100644
+--- a/port/disc_files.cpp
++++ b/port/disc_files.cpp
+@@ -2,6 +2,7 @@
+ // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
+ #include "disc_files.h"
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstring>
+ 
+@@ -22,7 +23,68 @@ namespace {
+ } // namespace
+ 
+ bool DiscFiles::ReadSector(uint32_t lba, uint8_t *out) const {
+-    return m_disc.ReadUserData(lba + 150, out);
++    if (lba >= kReplacementsStart) {
++        for (const Replacement &r : m_replacements) {
++            if (lba >= r.lba && lba - r.lba < (r.size + 2047) / 2048) {
++                memset(out, 0, 2048);
++                return fseeko(r.file.get(), static_cast<off_t>(lba - r.lba) * 2048, SEEK_SET) == 0 && fread(out, 1, 2048, r.file.get()) > 0;
++            }
++        }
++        return false;
++    }
++    if (!m_disc.ReadUserData(lba + 150, out)) {
++        return false;
++    }
++    if (m_replace) {
++        for (const auto &[first, sectors] : m_directories) {
++            if (lba < first || lba - first >= sectors) {
++                continue;
++            }
++            // (a record's place and size are there twice, in either order of bytes)
++            const auto both = [](uint8_t *at, uint32_t v) {
++                for (int i = 0; i < 4; i++) {
++                    at[i] = at[7 - i] = static_cast<uint8_t>(v >> (8 * i));
++                }
++            };
++            for (size_t at = 0; at + 33 < 2048 && out[at]; at += out[at]) {
++                uint8_t *rec = out + at;
++                if (at + 33u + rec[32] > 2048) {
++                    break;
++                }
++                std::string name(reinterpret_cast<const char *>(rec + 33), rec[32]);
++                name.resize(std::min(name.size(), name.find(';')));
++                name = Upper(name);
++                for (const Replacement &r : m_replacements) {
++                    if (r.name == name) {
++                        both(rec + 2, r.lba);
++                        both(rec + 10, r.size);
++                    }
++                }
++            }
++        }
++    }
++    return true;
++}
++
++int DiscFiles::AddReplacements(const std::filesystem::path &folder) {
++    namespace fs = std::filesystem;
++    m_replacements.clear();
++    uint32_t next = kReplacementsStart;
++    for (const auto &[name, file] : m_files) { // (in the order of their names: the same places every time)
++        std::error_code ec;
++        const fs::path path = folder / name;
++        const uint64_t size = fs::file_size(path, ec);
++        if (ec || size == 0 || size > 0x7FFFFFFF) {
++            continue;
++        }
++        FILE *f = fopen(path.string().c_str(), "rb");
++        if (!f) {
++            continue;
++        }
++        m_replacements.push_back({name, next, static_cast<uint32_t>(size), std::shared_ptr<FILE>(f, fclose)});
++        next += static_cast<uint32_t>((size + 2047) / 2048);
++    }
++    return static_cast<int>(m_replacements.size());
+ }
+ 
+ uint32_t DiscFiles::AudioSectors(int track) const {
+@@ -60,6 +122,7 @@ void DiscFiles::ReadDirectory(uint32_t lba, uint32_t size, bool root, int depth)
+     if (depth > 8 || !ReadExtent({lba, size}, dir)) {
+         return;
+     }
++    m_directories.push_back({lba, (size + 2047) / 2048});
+     for (size_t sector = 0; sector < dir.size(); sector += 2048) {
+         for (size_t at = sector; at < sector + 2048 && at < dir.size() && dir[at];) {
+             const uint8_t *rec = dir.data() + at;
+diff --git a/port/disc_files.h b/port/disc_files.h
+index 4e3c5f9..293f006 100644
+--- a/port/disc_files.h
++++ b/port/disc_files.h
+@@ -6,7 +6,10 @@
+ #include "disc_image.h"
+ 
+ #include <cstdint>
++#include <cstdio>
++#include <filesystem>
+ #include <map>
++#include <memory>
+ #include <string>
+ #include <vector>
+ 
+@@ -33,6 +36,14 @@ public:
+     // Reads a whole file by name (upper or lower case; in any directory if the name is not in the root)
+     bool Read(const std::string &name, std::vector<uint8_t> &data) const;
+ 
++    // Files to give in place of the disc's own of the same names, whatever their sizes: to the game they are on the disc,
++    // past its end, and its directory says so while they are used. A game reads the directory when it starts, so a
++    // change is seen from then on; what it has found already goes on being there either way.
++    int AddReplacements(const std::filesystem::path &folder);
++    void UseReplacements(bool on) {
++        m_replace = on;
++    }
++
+     // One sector (2048 bytes) of the data track by frame address
+     bool ReadDataSector(uint32_t frameAddress, uint8_t *out) const {
+         return frameAddress >= 150 && ReadSector(frameAddress - 150, out);
+@@ -56,6 +67,14 @@ private:
+         uint32_t size;
+     };
+ 
++    struct Replacement {
++        std::string name;
++        uint32_t lba;
++        uint32_t size;
++        std::shared_ptr<FILE> file;
++    };
++    static constexpr uint32_t kReplacementsStart = 350000; // (past the longest disc)
++
+     bool ReadSector(uint32_t lba, uint8_t *out) const;
+     bool ReadExtent(const File &file, std::vector<uint8_t> &data) const;
+     void ReadDirectory(uint32_t lba, uint32_t size, bool root, int depth);
+@@ -64,6 +83,9 @@ private:
+     std::vector<uint8_t> m_systemArea;
+     std::map<std::string, File> m_files; // by upper-case name; the root directory's names win
+     File m_first{0, 0};
++    std::vector<std::pair<uint32_t, uint32_t>> m_directories; // where the directories are: first sector, sectors
++    std::vector<Replacement> m_replacements;
++    bool m_replace = false;
+ };
+ 
+ } // namespace port
+diff --git a/port/disc_image.cpp b/port/disc_image.cpp
+index 4b15d50..d6e5bbf 100644
+--- a/port/disc_image.cpp
++++ b/port/disc_image.cpp
+@@ -8,6 +8,7 @@
+ #include <cstring>
+ #include <filesystem>
+ #include <fstream>
++#include <iterator>
+ #include <mutex>
+ #include <sstream>
+ 
+@@ -132,6 +133,7 @@ bool DiscImage::OpenChd(const std::string &path) {
+         const uint32_t held = pregapHeld ? static_cast<uint32_t>(std::min(pregap, frames)) : 0;
+         track.file = 0;
+         track.fileOffset = frame + held;
++        track.pregap = held;
+         track.startFAD = static_cast<uint32_t>(position + pregap); // (made right below, once the first is known)
+         track.endFAD = track.startFAD + static_cast<uint32_t>(frames) - held - 1;
+         m_tracks.push_back(track);
+@@ -153,6 +155,77 @@ bool DiscImage::OpenChd(const std::string &path) {
+     return true;
+ }
+ 
++// An .mds: "MEDIA DESCRIPTOR", then where the sessions are described (24 bytes each), and for each where its blocks of 80
++// bytes are: one a track, and a few that say other things (their point 0xA0 and up). A track's block has its mode, the
++// bytes a sector takes, its first sector's place on the disc and in the .mdf, and where its pause and length are.
++bool DiscImage::OpenMds(const std::string &path) {
++    namespace fs = std::filesystem;
++    std::ifstream in(path, std::ios::binary);
++    const std::vector<uint8_t> mds((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++    const auto has = [&](uint64_t at, uint64_t size) { return at <= mds.size() && size <= mds.size() - at; };
++    const auto le = [&](uint64_t at, int bytes) {
++        uint64_t v = 0;
++        for (int i = bytes; i-- > 0;) {
++            v = (v << 8) | mds[at + static_cast<uint64_t>(i)];
++        }
++        return v;
++    };
++    if (!has(0, 0x58) || memcmp(mds.data(), "MEDIA DESCRIPTOR", 16) != 0) {
++        return false;
++    }
++    // (the .mdf beside it, by the same name: what the .mds says is nearly always "*.mdf")
++    FILE *data = nullptr;
++    uint64_t dataSize = 0;
++    for (const char *extension : {".mdf", ".MDF", ".Mdf"}) {
++        const fs::path file = fs::path(path).replace_extension(extension);
++        if ((data = fopen(file.string().c_str(), "rb"))) {
++            std::error_code ec;
++            dataSize = fs::file_size(file, ec);
++            break;
++        }
++    }
++    if (!data) {
++        return false;
++    }
++    m_files.push_back(data);
++    const uint64_t session = le(0x50, 4);
++    if (le(0x14, 2) < 1 || !has(session, 24)) {
++        return false;
++    }
++    const uint64_t blocks = le(session + 20, 4);
++    for (uint32_t i = 0; i < mds[session + 10]; i++) {
++        const uint64_t at = blocks + i * 0x50u;
++        if (!has(at, 0x50)) {
++            return false;
++        }
++        if (mds[at + 4] >= 0xA0) {
++            continue;
++        }
++        const uint64_t extra = le(at + 0x0C, 4);
++        if (!has(extra, 8)) {
++            return false;
++        }
++        Track track;
++        track.number = mds[at + 4];
++        const uint8_t mode = mds[at] & 7;
++        track.audio = mode == 1;
++        track.sectorSize = static_cast<uint32_t>(le(at + 0x10, 2)); // (2352, and 96 more with the subcode)
++        track.userOffset = track.sectorSize == 2048 ? 0 : mode == 2 ? 16 : 24;
++        track.startFAD = 150 + static_cast<uint32_t>(le(at + 0x24, 4));
++        const uint32_t length = static_cast<uint32_t>(le(extra + 4, 4));
++        track.endFAD = track.startFAD + length - 1;
++        track.file = 0;
++        track.fileOffset = le(at + 0x28, 8);
++        if (track.sectorSize < 2048 || track.sectorSize > 2448 || !length || length > 500000 ||
++            track.fileOffset + static_cast<uint64_t>(length) * track.sectorSize > dataSize) {
++            return false;
++        }
++        m_tracks.push_back(track);
++        m_leadOut = track.endFAD + 1;
++    }
++    return !m_tracks.empty();
++}
++
+ bool DiscImage::Open(const std::string &path) {
+     namespace fs = std::filesystem;
+     const fs::path image(path);
+@@ -174,6 +247,16 @@ bool DiscImage::Open(const std::string &path) {
+     if (extension == ".chd") {
+         return OpenChd(path);
+     }
++    if (extension == ".mds" || extension == ".mdf") {
++        // (with no .mds to say how it is laid out, an .mdf is raw sectors from the start)
++        for (const char *descriptor : {".mds", ".MDS", ".Mds"}) {
++            const fs::path mds = fs::path(image).replace_extension(descriptor);
++            std::error_code ec;
++            if (fs::is_regular_file(mds, ec)) {
++                return OpenMds(mds.string());
++            }
++        }
++    }
+     if (extension != ".cue") {
+         // A single file: a data track's user data (.iso), or raw sectors
+         uint64_t size = 0;
+@@ -184,8 +267,12 @@ bool DiscImage::Open(const std::string &path) {
+         Track track;
+         track.number = 1;
+         track.file = file;
+-        track.sectorSize = extension == ".iso" ? 2048 : 2352;
+-        track.userOffset = extension == ".iso" ? 0 : 16;
++        // (raw sectors begin with twelve bytes that nothing else does, whatever the file is called)
++        static constexpr uint8_t kSync[12] = {0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0};
++        uint8_t start[16] = {};
++        const bool raw = fread(start, 1, sizeof start, m_files.back()) == sizeof start && memcmp(start, kSync, sizeof kSync) == 0;
++        track.sectorSize = raw ? 2352 : 2048;
++        track.userOffset = raw ? (start[15] == 2 ? 24 : 16) : 0;
+         track.startFAD = 150;
+         track.endFAD = 150 + static_cast<uint32_t>(size / track.sectorSize) - 1;
+         m_tracks.push_back(track);
+@@ -205,6 +292,7 @@ bool DiscImage::Open(const std::string &path) {
+     struct Pending {
+         Track track;
+         uint32_t fileFrame = 0;
++        int64_t pauseFrame = -1;
+         int file = -1;
+     };
+     std::vector<Pending> pending;
+@@ -251,6 +339,9 @@ bool DiscImage::Open(const std::string &path) {
+             unsigned minutes = 0, seconds = 0, frames = 0;
+             char colon;
+             in >> index >> minutes >> colon >> seconds >> colon >> frames;
++            if (index == 0) {
++                pending.back().pauseFrame = (minutes * 60 + seconds) * 75 + frames;
++            }
+             if (index == 1) {
+                 pending.back().fileFrame = (minutes * 60 + seconds) * 75 + frames;
+             }
+@@ -267,6 +358,9 @@ bool DiscImage::Open(const std::string &path) {
+         track.file = pending[i].file;
+         track.startFAD = firstFAD + pending[i].fileFrame;
+         track.fileOffset = static_cast<uint64_t>(pending[i].fileFrame) * track.sectorSize;
++        if (pending[i].pauseFrame >= 0 && pending[i].pauseFrame < pending[i].fileFrame) {
++            track.pregap = pending[i].fileFrame - static_cast<uint32_t>(pending[i].pauseFrame);
++        }
+         // (it ends where the next track's file or pause begins)
+         uint32_t end = firstFAD + frames;
+         if (i + 1 < pending.size() && pending[i + 1].file == pending[i].file) {
+@@ -306,8 +400,17 @@ bool DiscImage::Read(const Track &track, uint32_t sector, uint32_t offset, uint3
+     return fseeko(f, static_cast<off_t>(at), SEEK_SET) == 0 && fread(out, 1, length, f) == length;
+ }
+ 
++bool DiscImage::ReadPregap(const Track &track, uint32_t sector, uint8_t *out) const {
++    if (sector >= track.pregap) {
++        return false;
++    }
++    Track pause = track;
++    pause.fileOffset -= static_cast<uint64_t>(track.pregap) * (m_chd ? 1 : track.sectorSize);
++    return ReadRaw(pause, sector, out);
++}
++
+ bool DiscImage::ReadRaw(const Track &track, uint32_t sector, uint8_t *out) const {
+-    if (track.sectorSize == 2352) {
++    if (track.sectorSize >= 2352) { // (2448: with the subcode after it, which is not wanted)
+         return Read(track, sector, 0, 2352, out);
+     }
+     // (a sector kept without its sync and header, 16 bytes: they are left zero, as is what it was kept without)
+diff --git a/port/disc_image.h b/port/disc_image.h
+index 0655766..b6351d7 100644
+--- a/port/disc_image.h
++++ b/port/disc_image.h
+@@ -2,7 +2,7 @@
+ // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
+ // A CD image as dumped: a cue sheet naming one or more files of raw sectors, a single .iso file of a data
+ // track's user data, or a .chd (MAME's compressed disc image: every track, audio too, in one file, read with
+-// libchdr). Gives the tracks, where they are on the disc, and their sectors.
++// libchdr), or an .mds with its .mdf (Alcohol 120%'s). Gives the tracks, where they are on the disc, and their sectors.
+ #pragma once
+ 
+ #include <cstdint>
+@@ -23,6 +23,7 @@ public:
+         uint32_t sectorSize = 2352; // bytes a sector takes in the file
+         uint32_t userOffset = 16; // where a data sector's 2048 bytes of user data start
+         int file = -1;
++        uint32_t pregap = 0;      // sectors of its pause (index 0) the file holds, right before startFAD
+         uint64_t fileOffset = 0;  // of the sector at startFAD (a .chd: the number of its frame there)
+     };
+ 
+@@ -40,10 +41,13 @@ public:
+     // A whole sector of a track (2352 bytes: for audio, 588 stereo samples, little-endian), by its number
+     // within the track
+     bool ReadRaw(const Track &track, uint32_t sector, uint8_t *out) const;
++    // A whole sector of a track's pause, by its number within what the file holds of it (0 to pregap - 1)
++    bool ReadPregap(const Track &track, uint32_t sector, uint8_t *out) const;
+ 
+ private:
+     struct Chd; // an open .chd and the hunks last read from it
+     bool OpenChd(const std::string &path);
++    bool OpenMds(const std::string &path);
+     // `length` bytes at `offset` in a track's sector (its number within the track), as the file holds them
+     bool Read(const Track &track, uint32_t sector, uint32_t offset, uint32_t length, uint8_t *out) const;
+ 
+diff --git a/port/disc_manifest.inc b/port/disc_manifest.inc
+new file mode 100644
+index 0000000..bedf551
+--- /dev/null
++++ b/port/disc_manifest.inc
+@@ -0,0 +1,309 @@
++// Generated by tools/make_disc_manifest.py: names, sizes and SHA-256 hashes only, no game data.
++inline constexpr DiscFileSpec kUsaFiles[] = {
++    {"A0SYS.BIN", 285616u, "b50e81d5dc070467476dcad9cf92876e58b8a34f35e031f2d5881e77d291c8b0"},
++    {"AAADSP.SND", 1344u, "dc7922a8ab34dc8a3d34c7b98cca39647ab4bc0362b78e4c350d4587b28b274c"},
++    {"AAAREAMP.SND", 42u, "c466c05d27c9f958cc241a15060e76944b749f44dc3b83d51fd6de6df71b2844"},
++    {"AAASDDRV.TSK", 20308u, "0c0e926613b82c5b706c00aae675f218b6968f80c8adad64dfdd9916b063a256"},
++    {"APT.BIN", 108120u, "1c087172aa2eec44fb8d5e830edf11ceb868229de37d76e3c98622ac9cee57cb"},
++    {"APT.CPK", 38187012u, "bb84796c0d6def677e6e712e8b912728e75e4d6de30d057050980f076916edcd"},
++    {"APTGIN.B15", 143360u, "e1d85fce6498435908ba7aaa6870b1760dd916f30f2faa4d6bfee34373abf244"},
++    {"APTKIN.B15", 143360u, "fb20fb26050f777a78a5fedc1d3ab5ebc451d14bc2200dd0d45ddbf750f20a63"},
++    {"AST_ABS.TXT", 14u, "8c7566488126d1f9457b22e9a8ea09eac6d9746bf6e9fb95121e8ded82de1494"},
++    {"AST_BIB.TXT", 1u, "58f7b0780592032e4d8602a3e8690fb2c701b2e1dd546e703445aabd6469734d"},
++    {"AST_CPY.TXT", 1u, "58f7b0780592032e4d8602a3e8690fb2c701b2e1dd546e703445aabd6469734d"},
++    {"BPT.BIN", 25352u, "cf6ef86b85127e565e936cb0052252b3ff037e3c60afd23033253ad2669fa7b5"},
++    {"BPT.CPK", 24811596u, "02cc1ca9f06bfcffcf61ff0fbb908f08594b4e93e880128c0e6bb98190872a7f"},
++    {"CPT.BIN", 25324u, "a51805970e07b5a324f697b9a56dd2296b02a1c35992b4866db968700022a5aa"},
++    {"CPT.CPK", 38792024u, "ef0f54977adeb5cea6aaf934b9ca2920f2e45b5bc01c3a56dd242414e3cb62e9"},
++    {"DEMO_BG.SCL", 114688u, "ebd61b0ef7071c75efb22804320bd23c81e68e5b4b26aa20fd9bf35be58bf21e"},
++    {"ENDING.P16", 47136768u, "e36153d16bd973df65f78ee529a0890db052b377e7fc9cdda93bc4abb7f4252b"},
++    {"HOSEKI.SCL", 17920u, "bdea85108a7b844da1a8e3570b99498198270763d6a2dc3247c5f6185b832f6f"},
++    {"LOG.BIN", 73468u, "e64665d09935fc0d48a61fb383150437671df4fc4b8985a3ed8792b9c4936f79"},
++    {"PLCG.BIN", 315152u, "138538d8c42cc3c27137d5cb936115e45e2351d97a2c8d11bcad1aa66adf1bdf"},
++    {"PLCG1.BIN", 131072u, "0c234b3c210ef7f0d43f2774a89eb375638ddc797189f2085d638783ee8e89cc"},
++    {"PLCG2.BIN", 131072u, "029b2e524b778bff2838354e60223de8781a0671b14315ac635e7bb3c2a96ad6"},
++    {"PLCG3.BIN", 17800u, "042b68d87248c7b7c869198548a2d8cd36412d029b8d1af8595e77fde05001a8"},
++    {"PLCG4.BIN", 131072u, "de8f103aaa7f9fc37e3a207113ee17233a41e8185c722c27177a31fe9a5f69b0"},
++    {"PLCG5.BIN", 131072u, "09f48397c032b698eb66b19399ecfd354ec2c75bace68dc21bb8c0f232aec423"},
++    {"R11.BIN", 328972u, "c927b900d42e43f10502c84c45502b406935311e8585c198af08317cef5025a3"},
++    {"R11ASS.SCL", 915456u, "27ee4929a4cef9492836b035da9f30be1d435cdd39161fbed8a7d08d7a8a3739"},
++    {"R11ENECG.BIN", 476548u, "9f73d735d19525904432678f46d790f2f88495da7ec4a95d9c1dc3c5ba8e1827"},
++    {"R11INTR.P16", 4489216u, "825823e9e943da0641071f15a6c22d26ebd1a14bcd63741e4c84a870b9bd919c"},
++    {"R11MAIN.P16", 19169280u, "13501c682e2b0ec067ef2025073347ae6e9cb710c32dda84f923025c03b0a8e4"},
++    {"R11NBG1.SCL", 89856u, "cee7f8d5409d464f287719e54a5fc0654dede9c56c6736882e2495979984d4f8"},
++    {"R11RBG0.SCL", 130816u, "f6a773e376a415c8e0bd693e78f812f2ce859acdb51ced6be0e19b1b74abec4d"},
++    {"R11SCLMP.BIN", 37894u, "43653fa3598d2b2b503afa50ae6b2fde27ce4ee0c281699e50f940901241dcb7"},
++    {"R11SE.SND", 378346u, "024df1e7e65b5022afc0a9751f33686e1760de9fb7303a649b8893a6bb65fcb8"},
++    {"R11SEQ.SND", 10168u, "7c022d6aacb472643ac90454eee362e462ec3cdda0c1fc4a35cf81fb84233acd"},
++    {"R11VOI01.P16", 1613824u, "6a330dd18cb9fa9f04397b60183f850e4a7fc39d276319c14d572dee3bf8aa4b"},
++    {"R11VOI02.P16", 581632u, "70caed7f5dedbd98d3c6bcaf863bae0f85a9e7452f5ff34025130ffc4244d14c"},
++    {"R12.BIN", 330188u, "28440dc30043b513ff227238a8aa53be1b3469b9777ace9abad9a81d23f600a0"},
++    {"R12ASS.SCL", 1400832u, "744017efb454098bdcafab3a5ea22d32f3cb1249611a0e81219c6458d63e0b74"},
++    {"R12ENECG.BIN", 435196u, "0cb20d70621583e17164d6f029af14e4cc98797107ab0efc8ce55af291751ab5"},
++    {"R12INTR.P16", 1556480u, "0d740b5f8598b12f82c783a66b8b01eed896713087bf17c370a6ee63798954e3"},
++    {"R12MAIN.P16", 16400384u, "31a0efa6d0540ea41d0a4653c53d20da6fa04bb64d9542beca04b7684e42e60b"},
++    {"R12NBG1.SCL", 108800u, "0047ba208fb1abca5fee9376a06dc5969dc8bd56cde0cf8e749efd3f76938687"},
++    {"R12NBG2.SCL", 161792u, "b3de881637783b5042072c2a549a735371a59ab839e876091248521bcbc1cdf7"},
++    {"R12SCLMP.BIN", 25606u, "dc14053eebd93850608dc8ba511aabfa35a691a10a42436aa25d8f5927abfe48"},
++    {"R12SE.SND", 380314u, "dbc3a52ba8450cefedb1d604764a9f5f085405fecaf5565e8105c44e09a59ac9"},
++    {"R12SEQ.SND", 9834u, "8cccb6c49e87df3445a7b9b7c104fcb28aa33648b72a056ce23d306805d7e1ff"},
++    {"R13.BIN", 301664u, "2f73eb0fbb232b9de2d145f540e61760b0c3290b57f0f3673183f911f84d4d51"},
++    {"R13ASS.SCL", 1265664u, "80a7b9e165abcc86770cd7d35903f3f5b047ecbc0e8c7423313c054f9f0b43ca"},
++    {"R13ENECG.BIN", 287452u, "d66294d936d9052c8cc455c48bb6a181fec2e554c7b0859f6555c11011c00df6"},
++    {"R13NBG1.SCL", 37632u, "002255e456c2083f94d2cf74796ae92f40489eaa48ea029fe6d745d48a4bef0b"},
++    {"R13NBG2.SCL", 63744u, "4ce6754af85873190ce3627e0dd027532c5843508df9c6747a061f10ea038fe3"},
++    {"R13NBG3.SCL", 98560u, "4c70bae3beef209811f16c7cc0f05f00674d698442f2cf0f17dc360e4066b8a9"},
++    {"R13SCLMP.BIN", 26122u, "c77971b34673db2285e8e618c84b7db15c908b896febfe1a0923f439a1cfa716"},
++    {"R13SE.SND", 313014u, "1c77bc745c7902d774b40a35e5d1b95c6a0e2a7cfe6ed052cd7cb8bfad20f36c"},
++    {"R13SEQ.SND", 8520u, "901322b2bc2fe3baa7e633296186e54dc54f3f96c3a5b573a66ada76f2bc20f7"},
++    {"R14.BIN", 335462u, "e31aabb5985aab2cc36f6509f847b8afd3ee658363256fb79155492a65cbf110"},
++    {"R14BOSS.BIN", 542488u, "13a96555ab8dfd0bf71c38f64d06e5ea3abe800ae7645077f36245a27f3cc1ac"},
++    {"R14ENECG.BIN", 623060u, "e8f408917d74425d823d5f1ec2f39f6bb8934b6a2315852d4d733173e08f4121"},
++    {"R14NBG0.SCL", 36352u, "4d79f00feece48849ea0657b613b9487e20f3c9443d9fd34d263099b5b899a55"},
++    {"R14NBG1.SCL", 313344u, "adb7b1b9360d782a9518f155aba5b530290c446df0b3ba424b16127131288187"},
++    {"R14SCLMP.BIN", 7174u, "2fcbfe112dd04df4d1a9e0658c3b6f0c7619287398b271ef7f1061900077eb39"},
++    {"R14SE.SND", 358530u, "2aa34c14a902e3684d89dd812956e9118ce0d9984adc26d279729d0894a9fc62"},
++    {"R14SEQ.SND", 10782u, "0d5d17e0c0a88e6ea4a6db6bcc5d62f326005b32ecde4ee60306905c9bcdc6fe"},
++    {"R19.BIN", 234086u, "648fc6d74de25b0872d5b96131b3fd2d419a367da6258fc5702db6a5fd4e2818"},
++    {"R19CLR.P16", 10584064u, "6a7c3f3a0de556cb33b317772d2e5ef3e9ddf6aad0f7bc18b1b872d3c8c4536e"},
++    {"R19DEMO.SCL", 130560u, "6ab5e488a9e17e70382adc316d3dffd8d862041d801a79fda6823e45c5277024"},
++    {"R19ENECG.BIN", 35212u, "06c3c5e896a0d10fc05fbb7ccb2144b0629e903a3997ad87a58596df651bfb1b"},
++    {"R19SE.SND", 247910u, "0ba3e3bcf1255ab5097a1503d86ce23612d075210416dc54a2dc72b0ec8af1db"},
++    {"R19SEQ.SND", 8134u, "effda80b29b6f29edc77c4826bf90fd1be0a1555101afb3b03ca2b66484afed9"},
++    {"R21.BIN", 314310u, "ab791fa1da24a61185e5639039d09d99e4384a30c13cbe719fee1df709ac5653"},
++    {"R21ASS.SCL", 931840u, "0bde2e1abb798d79f6c89eea8de65a7e1bad7fa0827fc88aa735aa6567c91ac0"},
++    {"R21ENECG.BIN", 436856u, "13a5b83e5d9771add123019399df8ff2f5995a956d7195f132aa072ca2cc8db2"},
++    {"R21INTR.P16", 2097152u, "4549dd2cc9f3189b4b3c939fed9a5777700051e2099cd52d2cb275d6b70e1dab"},
++    {"R21MAIN.P16", 12795904u, "4d88a3bb5e8a44c9d4496c4706bda68064e6c61723365b9099f9ad456dfdf591"},
++    {"R21NBG1.SCL", 113152u, "b5cd7bba8a2df221ed8b6b7146894e7423d7a6b93b7500250bab4101d96d9e8e"},
++    {"R21RBG0.SCL", 131328u, "c3257c6bc66b1e31eac3868ff2d980aaa0878d0c207ace20756ab6e39eab5086"},
++    {"R21SCLMP.BIN", 9222u, "57652a8735c494e8b666f0e1bd0a4d86ac3a2b454a14a7e29a028d3856bb4c91"},
++    {"R21SE.SND", 367022u, "6065908d401dde6112d671265542d84f03a4f27cbbe9cbe44ec9ee834ef0c81a"},
++    {"R21SEQ.SND", 10748u, "fa55c4f4880499ee8792143e12d75f7d33303d34acb58e2984fbda40f4dac723"},
++    {"R22.BIN", 330838u, "09f031d9afedb993f933989f732487de220a1a9f8282786df137d85c51308d1f"},
++    {"R22ENECG.BIN", 404404u, "a4eac0bda2dc123d78379ffa55a7d0ca5f28ee7bea7913cfdf757a2608fcfab2"},
++    {"R22NBG0.SCL", 56832u, "9a112a3d891d8170ed51f4dfa153074eeecd77b68aa1de3495907f6b276408ab"},
++    {"R22NBG1.SCL", 64512u, "74aefb64d60a1d7e9073214be97498cdeb12d45f0377c7d00e5df7d1efe0e3d8"},
++    {"R22RBG0.SCL", 130560u, "c5b34faebacaa54356e2804c22f82670cb704e5cc3c899c08c09f2710fa3cf69"},
++    {"R22SCLMP.BIN", 7690u, "df57161aff4e472cdbc098b0a79bd41e12f83518810a5e84780aca91020ad3f5"},
++    {"R22SE.SND", 350018u, "b33057b5f3cb4e11be18a8307d3049155526b83837896b8276276c181c1f5c55"},
++    {"R22SEQ.SND", 10110u, "5a524bb53e2606aa58f9eb21ec6ab29e5e874a6f84a9acac183a9452b048f715"},
++    {"R23.BIN", 273216u, "d68086d8d5b40e748392383c4d69dd52126ac9bb1db0ec83400b1d2c6fac42a8"},
++    {"R23ENECG.BIN", 204764u, "db7911e6c044a8fcd65d9f31dfdb4bb204c0da7b5b2667bb95bf9ab5aa34419d"},
++    {"R23NBG0.SCL", 51200u, "e92ab2a0179ceac6adf1bb0170667861cccdb7231e91acbc1c8444e10c2d998a"},
++    {"R23NBG1.SCL", 28928u, "ce385b08ff71502b908e74a96029b731a705cc10663a47cedc58ca0f1a23e091"},
++    {"R23RBG0.SCL", 96256u, "3535a8994997688c6e0efc115e2cd6009650d022943f885cebc4f7d1fa160121"},
++    {"R23SCLMP.BIN", 7690u, "b295aff9cad3a2fbdb2367cd12853a6ea31664dd3dcf6338b58b9e81d775cae3"},
++    {"R23SE.SND", 261292u, "b8e5e8f0bd4cb3828a0e85a89ff177584fcf2208ace00911fd266519ad5ff09e"},
++    {"R23SEQ.SND", 8242u, "b2aba7bcc069b5557815ed42602dde5c580f3ec3347e2362380a83e96b856798"},
++    {"R24.BIN", 305152u, "2acc9960199fd892c29b48439ef8d3695d1cbe3831c79431eb6d41d651d3e560"},
++    {"R24ENECG.BIN", 212100u, "138f23ce8f0d5f1093db2d483e11d393ffa91bcd82990c0e3043d2619679fdeb"},
++    {"R24INTR.P16", 655360u, "2905f56df5078ad36564638b0ac483dbcbc1a4921a8085d14c078102fc6782c9"},
++    {"R24MAIN.P16", 14008320u, "ff22e0b2a2a8b44fe2a5c38d9acc620b44d5bc3536e2ef4303390b7c71b5b1ca"},
++    {"R24NBG0.SCL", 93184u, "e70f9f44fe113fc7157d71562beaf6625fe277765ddea812439a3e26c77833eb"},
++    {"R24NBG1.SCL", 131072u, "1e39b0211d135e9b32910e5e062239608449dc58b2cdab73a4b7dddb2499b98d"},
++    {"R24RBG0.SCL", 38400u, "85d8f0c604d0951ca16287b9d2eca410f5a89f47e771671dde91358087cf98f4"},
++    {"R24SCLMP.BIN", 9738u, "3bf912dd8f86694981918810261b64954dbb07bc64c2efa7e1efd5a3d6c4ea56"},
++    {"R24SE.SND", 368354u, "9163a095d28a3db6e28a048e7f1a26a035f984472185ca0ffd6a2b0386111eda"},
++    {"R24SEQ.SND", 9964u, "8730eeb00ad492285aa263ddd8e5ab0da46cf18826d074108642300016006df6"},
++    {"R29.BIN", 234086u, "7c3e27930535438af442b17b6a870e8c01cba75c0eec5f51aa12987d85dc3caa"},
++    {"R29CLR.P16", 10502144u, "80098e8d2f40e0a058ac16b4426fb36a32d42b2280224325f9fae74ca4e977b4"},
++    {"R29DEMO.SCL", 130304u, "c817c92000f577174d52a6619ea9a146a46b782d8f582ab69f366a1c690fc7e5"},
++    {"R29ENECG.BIN", 35212u, "06c3c5e896a0d10fc05fbb7ccb2144b0629e903a3997ad87a58596df651bfb1b"},
++    {"R29SE.SND", 247910u, "0ba3e3bcf1255ab5097a1503d86ce23612d075210416dc54a2dc72b0ec8af1db"},
++    {"R29SEQ.SND", 8134u, "effda80b29b6f29edc77c4826bf90fd1be0a1555101afb3b03ca2b66484afed9"},
++    {"R31.BIN", 297101u, "ce4662bf9665ea3bb947e7109c0d1c6c5cce410ed7adff1f0d0b28f5e9af77ae"},
++    {"R31ENECG.BIN", 254428u, "fcae759038436a12c629ec526b95fe80142da6eefa0dcebe176e8352a29b5360"},
++    {"R31NBG0.SCL", 71168u, "556a16ab7adef27fe9ec899625764c174109c550ec93e4c0b04738e42883cbd3"},
++    {"R31NBG1.SCL", 16640u, "6dea17cf61ad5640ff2840f1136805ee02ec092af91b2163b871eb24547e8a00"},
++    {"R31NBG2.SCL", 39936u, "ff1c4a72519a1b7ae7671cf0ee1084389047b6bf320fdb57bcf78a70aa46a2e8"},
++    {"R31NBG3.SCL", 119296u, "1b7385ec622177da6e6f4fe3ad5333d93dad869143e2f51004689b7593763ad9"},
++    {"R31RBG0.SCL", 123136u, "ace5ea05f5f0205f258eedaa14080d30aa682f17ebd4c077111dbc3a19b5b149"},
++    {"R31SCLMP.BIN", 131602u, "c77f93fe353056e5a764c2fb61c257071cb42d5c5ad90994ffd7631b74bed5fb"},
++    {"R31SE.SND", 360650u, "17891604418ccb26d5a7c029ee34a2bf292ff94da9467f928f1a0b6ae73e9e98"},
++    {"R31SEQ.SND", 9274u, "fdcd7ce9d318eac148aad0d607b95bb7f5d2fa8c32d42374805f6dc2d0088348"},
++    {"R32INTR.P16", 1458176u, "25f96ac4151c8d6e0874ac28a8d804b245fc49cd441737f0d7737a25f0476b05"},
++    {"R32MAIN.P16", 15761408u, "28f24aaaa826ec1cab1e964ac681d2ec12e40584321f8e0d83394b1c5ba02f1b"},
++    {"R33.BIN", 303708u, "d5ab600a213d456d7f945977f0d287e6af3d3b5f8661fbeb73086c73b247d87c"},
++    {"R33ENECG.BIN", 295180u, "e0419a0ef5a6feb55fe243761f6bb1b4d387259d5a8d01d218179959346cf917"},
++    {"R33NBG0.SCL", 185600u, "dde0f8372fbe3aa87ad3da8c32af0db0868cc3091ead2bd0afa2e39262a8a535"},
++    {"R33NBG1.SCL", 56576u, "595e04bac25f67f0f85dd8a9c088eb7fec7c7c4b98977681ccdd339a521d232b"},
++    {"R33RBG0.SCL", 88320u, "b66764a2e73e4423c41f2a3f4fd7e922532d6064a030680914ebc11e20794ce7"},
++    {"R33SCLMP.BIN", 11786u, "3b46bbc2a410927f247eb80bec73366d70b75ab2407e4188e8ef3a8fdf173518"},
++    {"R33SE.SND", 361410u, "87f7b1fb9ae4b7c49efaa3abe14879289a2ad14ba7ece150ff5cf6ed7464e44e"},
++    {"R33SEQ.SND", 9772u, "456cd8acbf6efe87f6dda28cc38ca712b11b5a3c2a844ae524c7c7fb064f76c3"},
++    {"R39.BIN", 234086u, "07d875d9385bad3517457af78ae050d736876d80b2cc8022d7c2a9d3203a7bee"},
++    {"R39CLR.P16", 10805248u, "418668d3713b4aa82d57dc746e94bb90b9aabb95429b9f4f2ff6dd7e654a43df"},
++    {"R39DEMO.SCL", 128256u, "ca0fc49bbb7cc5cb1ddd297c6175f042f483c392a6539c86fb21b5a4264c00b0"},
++    {"R39ENECG.BIN", 35212u, "06c3c5e896a0d10fc05fbb7ccb2144b0629e903a3997ad87a58596df651bfb1b"},
++    {"R39SE.SND", 247910u, "0ba3e3bcf1255ab5097a1503d86ce23612d075210416dc54a2dc72b0ec8af1db"},
++    {"R39SEQ.SND", 8134u, "effda80b29b6f29edc77c4826bf90fd1be0a1555101afb3b03ca2b66484afed9"},
++    {"R41.BIN", 340080u, "66a73fbfb496ac8fb4c56f1fd78cc15b64c6d6ccf2dd60402044b4e55c3c1642"},
++    {"R41ASS.SCL", 829440u, "3ccf95e14f15555d8ead8e8c6181b9a4c93c54d646c32d8075f673c5274b12a3"},
++    {"R41ENECG.BIN", 348812u, "35ffb4ee5df3799209d46988985cf6aa11b1381cd7fdb76043bec396c9fd76e3"},
++    {"R41INTR.P16", 3063808u, "b06461e10e71474b726a13de9baf18c3b6a21ec099c4ca94b0ed794986fead90"},
++    {"R41MAIN.P16", 16416768u, "c0657985bddcb401679fbac006f4e8a75cb9e3d7a45f8573a8b58aaa171fba76"},
++    {"R41NBG1.SCL", 118528u, "9a8da8aaae675c92077e093c4d634c3ee0e0cea2dca9af428d8242a4337bd4c0"},
++    {"R41NBG2.SCL", 131840u, "73d27a3293e6ca77054cd5eca2733d3ad443fc6a242a7e1d278c2b49e403054d"},
++    {"R41NBG3.SCL", 75520u, "767c9d328891e94263f7a5aecb73e819495231008c01f5eef0f5953d543ddfda"},
++    {"R41SCLMP.BIN", 44166u, "a4288ce5ad9fbb8f5bd328c6faa95aa95d518d60757d57df667e146e88fd34b6"},
++    {"R41SE.SND", 329438u, "cd700ca2dd002e960cce143ead850298eff3122a85f56f000f7fbcbc92dc474c"},
++    {"R41SEQ.SND", 8946u, "b610383ee2a6921ea2da1528431cf06d166522ec6b872a16588c6899c63599d2"},
++    {"R42.BIN", 335720u, "71fcd221b7d1bc039c1c62e8e56be7b08c9349ebcfaffb2c175e5ae446eab733"},
++    {"R42ASS.SCL", 2183168u, "d5cb939995867fd8503226f3a2592c10aad5705b97875440e0801b886288f3c1"},
++    {"R42ENECG.BIN", 419424u, "8b530b5a0dec8a77cdf80aed2c902e0080c636638cacef2ac28581f68cf8f741"},
++    {"R42INTR.P16", 1146880u, "dd2bbcde46ba40767bf6101fcadd0af97990c503ea13902e18c099bb9fc4eb07"},
++    {"R42MAIN.P16", 20758528u, "b04bcba484e19bbf9d98803aff8322e5fcfb7d89a867f7f077b7ae1fd3428106"},
++    {"R42NBG1.SCL", 72704u, "8a53bb01a170fa2bc86a7f348f6c3b1291768f4e6b45133ffb23319a8d56b33b"},
++    {"R42NBG3.SCL", 77056u, "8a321654feec0814a8f79f4a4e6b81e1b33ea7355288bcadf501b8b753bb8386"},
++    {"R42SCLMP.BIN", 5126u, "b89900970d0c5710bbb2fefca0576f458920ccc79c452d97e786e672183a317f"},
++    {"R42SE.SND", 385816u, "d51aff444e0b4fb59196f6f95606ba9a88c05a63840150742890c39211c17e9f"},
++    {"R42SEQ.SND", 8492u, "e4048b13c518388f18052ef023ac6d10b74b99e0ddc6736f42fcd9c65a3282a8"},
++    {"R43.BIN", 336966u, "36e69fdc36a4ce01c997674dfc2b037b49ff6ad598932bb6de8744d9bf22721a"},
++    {"R43ENECG.BIN", 455876u, "4956b514b0ff175cfc1d7f535636cf41da938a149b35bc2970257e30934349dc"},
++    {"R43NBG0.SCL", 66560u, "1f624635065bb6f7827b73a5003d3c0ba7404086fbecde9040b0baddfaf61334"},
++    {"R43NBG1.SCL", 21760u, "c938a1bb6bd3f14f8065459886b295a75f3381319df716d025b8de6ec149a479"},
++    {"R43NBG2.SCL", 71936u, "65e8228c81f1cd898205ce052553f95bd14d0f5f1866c58ff40281a907c4a5ba"},
++    {"R43SCLMP.BIN", 7690u, "70ad159d80bb5eb52c961c0fb42047b8603dda663ce470223d59163fb242315c"},
++    {"R43SE.SND", 371406u, "1845be1aac6b14f2d6a2f655f2189fcb377a67def71b0c5ba40eeead32ae0da3"},
++    {"R43SEQ.SND", 9780u, "fa529bdc71cfa88c18676d64987fdc4c7e708243e08009b2a63307379a6f726f"},
++    {"R43VOI01.P16", 180224u, "fd66aa95abbdffd1fefc6f47a7a7e1c005c40b1108844be9695fabecf2afd75a"},
++    {"R43VOI02.P16", 409600u, "07ef96502f9bc2d721d890af389f5a6c69e39c8ab59e08b31dbb4cc3821d6e2c"},
++    {"R43VOI05.P16", 319488u, "9f151f784be289db8f9b7cd0a1b87c55139cb3249736ce942072d99fa9b6c5c5"},
++    {"R43VOI06.P16", 204800u, "03d13d6efb7b67ad150da571bf0b026d258ee67c0309449abdf555c839254a32"},
++    {"R43VOI07.P16", 409600u, "066a0aa0911afc7facfe584766b4c300460b69032c08833641021d8371fca22a"},
++    {"R43VOI11.P16", 245760u, "e409e388ac2b3c1c8d2277963138fae664a64e41aa99409a7213772ddf7ab096"},
++    {"R43VOI15.P16", 745472u, "364f657ef712b2d039720ec14a5a1c3c13da331de485ab7a6dd76f1f9ce34ac9"},
++    {"R43VOI17.P16", 229376u, "4cd9e152966f4ab617df3b5cda8c82e73b833edb95dea2897e59ddf6faaefffd"},
++    {"R43VOI18.P16", 745472u, "364f657ef712b2d039720ec14a5a1c3c13da331de485ab7a6dd76f1f9ce34ac9"},
++    {"R43VOI35.P16", 1204224u, "2eb7446c29c2049f7b7fb72f034f414459e46c6010b6e59af72ddd029b2ee009"},
++    {"R43VOI36.P16", 1302528u, "44aac5a7a9393fddf08aa96d3b9b2952018f4b6005646a45d66fa10be5426fc7"},
++    {"R49.BIN", 234086u, "483aedf188a64e2bd7fd0083d543db2127ff412a26255d4f7ceadcf96086bb2e"},
++    {"R49CLR.P16", 10895360u, "751587aebbedcb7691ca82a59f3d9591273000c7a5f4bd45bec8a03af79f3338"},
++    {"R49DEMO.SCL", 129280u, "e768423495bb1cd2c91edb9252523adf9865cbb6143c15c77dc03025a6225385"},
++    {"R49ENECG.BIN", 35212u, "06c3c5e896a0d10fc05fbb7ccb2144b0629e903a3997ad87a58596df651bfb1b"},
++    {"R49SE.SND", 247910u, "0ba3e3bcf1255ab5097a1503d86ce23612d075210416dc54a2dc72b0ec8af1db"},
++    {"R49SEQ.SND", 8134u, "effda80b29b6f29edc77c4826bf90fd1be0a1555101afb3b03ca2b66484afed9"},
++    {"R51.BIN", 372062u, "0a03c7fffcf1b28edf2607e7bac65ea59b91d3f855f87b832367d15a71ded982"},
++    {"R51ASS.SCL", 1495040u, "1de7b33fa86bdbbde92562bdaaa3b52ff5ea0846ecdeb1111b5444143317fa0d"},
++    {"R51ENECG.BIN", 630088u, "da195bdc0c38661b211c264671f5558c40cfe774fb966e290dee9bd9f840cd74"},
++    {"R51INTR.P16", 786432u, "2cf711c1acb4603777d742255cbeb6e7d0dcd04a9266838bbd14ce6251edc296"},
++    {"R51MAIN.P16", 15204352u, "49437392483493c02812511286a268e331cfa709b1645534454f8914b9401641"},
++    {"R51NBG1.SCL", 48128u, "ae48463ede5804d81d3ea5dcac9d285b150133cf191684edc253e71dede5f8be"},
++    {"R51RBG0.SCL", 125696u, "62984154459788f61b78324c029e8d8bf35d9430e14dcb84817f02c11c23dbd7"},
++    {"R51SCLMP.BIN", 21510u, "3d163aad56ceecf4915896256836dca8b38cc792b93164cf83987d1f43da021c"},
++    {"R51SE.SND", 376046u, "3d1b2b4441efc254cffe97bf67c16c72a8756eec84697826d83613222775300f"},
++    {"R51SEQ.SND", 9244u, "c8d86755079067fe5f3d63e8bf66ee9cd4b159d5210d9f1f91e662d9073f8fe8"},
++    {"R52INTR.P16", 1327104u, "46de6faa6a1efc15804d9264ac2d81ad43ad59c9696fe316fc8452d6a6b01af5"},
++    {"R52MAIN.P16", 17055744u, "f83b892b2056ada501a40a5430276fc7e23d4f1d44ee273bff826388ea9b1061"},
++    {"R53.BIN", 293342u, "8ece7e0ddb89c0a0c9ff10a088bebbab743f315c34610b101cb275efbf0edeae"},
++    {"R53ENECG.BIN", 467648u, "d8b39455ad339aef46511fe332d145c5bac797ce0b2679c14fd70b6743543b75"},
++    {"R53INTR.P16", 311296u, "63db94f60bf99bc60f26e965e00e446079dfdca873bdbe15302e3714b4d8f9b7"},
++    {"R53MAIN.P16", 10895360u, "3a23cafede86724f6804774803c1277001a341771e084b89da2be881ddb75669"},
++    {"R53NBG0.SCL", 59904u, "663aa1d71a8f1e765a98464d12bec64fe8b4c113efad98ffad5404db71ba5ea0"},
++    {"R53NBG1.SCL", 37376u, "213c697624112d825ad5f3e64de30944550fffb2e46f6ae9f8f8cfdd88527f91"},
++    {"R53NBG2.SCL", 59904u, "663aa1d71a8f1e765a98464d12bec64fe8b4c113efad98ffad5404db71ba5ea0"},
++    {"R53NBG3.SCL", 73984u, "1e0f7968815d4989188feff233c25f63d59e4bf846b374a54b948f8143ade3b6"},
++    {"R53RBG0.SCL", 66048u, "a5f03d5f6f821dce052ecd798dc8e32c98e7b66c8c1a887f5b9646233eacf58b"},
++    {"R53SCLMP.BIN", 12302u, "244e220b7bd4f6cb927407ddfb140feff57c49ed2fd38c667ab23b0bc8eefa2d"},
++    {"R53SE.SND", 371666u, "0fc391825c39ccc3e5f55f246cf6445c1b73ebd2550a9578ce6647237d4d86a3"},
++    {"R53SEQ.SND", 9816u, "088117e2f1d1cf108557cf8b4a1f786bde2fe756dcf7a9ab30e0546c95bd37d7"},
++    {"R53VOI01.P16", 5554176u, "63a1dd1a23e796b78457f1fc90f9c288573cb7d33940ee27b747e98487a2464e"},
++    {"R53VOI02.P16", 1015808u, "407272273e8b66e6cb5cb7dff6ae28a34e0e5e1eb8e89b6048dca804e6268304"},
++    {"R61INTR.P16", 3883008u, "862cebb229caa7f8575fd25303ff3603a63370489d484b5d7093a1be762e77b9"},
++    {"R61MAIN.P16", 20299776u, "da2bf4b581166cea82184c65d61319a9d1c869be935eb4a31ca7773a650a1d4a"},
++    {"R62INTR.P16", 1441792u, "d59a11642ff31b3cb74ed7ca7dbd129038c41eaec1205c6d44bdfb1f6d998095"},
++    {"R62MAIN.P16", 17874944u, "14e87f1ca7ac48ff607df69df625d8fbd17cd02d0915d933ac13aafec48167e9"},
++    {"R64.BIN", 304808u, "2771f3a80ea49c5569be283711b38372ff454c9d1aafefc0a6716639af6e0d46"},
++    {"R64BOSS.BIN", 109332u, "9e733e41d3296db5210bfadfef93d08b8f4b8d9172622fb8f387053efcb54692"},
++    {"R64ENECG.BIN", 382964u, "7f0f78594992a7b56dc86750bbac256cb83c702eb744e7b64544af09f7f004b5"},
++    {"R64NBG0.SCL", 20736u, "024c2574bf7137db9befb5c7cda411abdb492b850bbbc181fa2249e37132ca57"},
++    {"R64NBG1.SCL", 179200u, "7e5242b33aada343ac983f26faf89964d87419793787d9d7dd8b21b75a0c2bae"},
++    {"R64NBG2.SCL", 28928u, "72d9fd75536b0f97cb9850cc0132d4fcd718156cd0bec2372cd0109d126a34fd"},
++    {"R64RBG0.SCL", 88320u, "b66764a2e73e4423c41f2a3f4fd7e922532d6064a030680914ebc11e20794ce7"},
++    {"R64SCLMP.BIN", 18446u, "61518fc3963023244038eefb0b67f9943452cdaf04988d34e9037f8d5fb94add"},
++    {"R64SE.SND", 386500u, "dc3a11dc343d2081bdda266c349f49c41ba947b255ce178c3546aa1e66aa0fd4"},
++    {"R64SEQ.SND", 9940u, "131cffb2ce0d79647a6cdfdec56e6e5718ef66d45e2fc3fc1fecffd44bc6e304"},
++    {"R91.BIN", 234420u, "40d45ef2d1a2d84bbb2b2bd2baf8d870fbe606571d30c456ee0e0faf4acc011f"},
++    {"R91ENECG.BIN", 258576u, "6db05134d8622f5ba41888b70d114f1c3d51177176d98e938eb566721c18fff9"},
++    {"R91SE.SND", 358672u, "70f111815579b75de84b0c2b2dea7e1d0a445ade7492a7973d9e6fafc7342c05"},
++    {"R91SEQ.SND", 9544u, "a63237a83bfc59943af261dc428a0c80ca915b5f0fb3422b3fae7e09c6f656a5"},
++    {"R91VOI01.P16", 3047424u, "a104d1dbabcd6e433dc8284776b96884a6bd949c13ca017d98ac21b8ea3045e1"},
++    {"R91VOI02.P16", 3047424u, "a104d1dbabcd6e433dc8284776b96884a6bd949c13ca017d98ac21b8ea3045e1"},
++    {"R91VOI03.P16", 3047424u, "a104d1dbabcd6e433dc8284776b96884a6bd949c13ca017d98ac21b8ea3045e1"},
++    {"R91VOI04.P16", 3047424u, "a104d1dbabcd6e433dc8284776b96884a6bd949c13ca017d98ac21b8ea3045e1"},
++    {"R91VOI05.P16", 3047424u, "a104d1dbabcd6e433dc8284776b96884a6bd949c13ca017d98ac21b8ea3045e1"},
++    {"R91VOI06.P16", 3047424u, "a104d1dbabcd6e433dc8284776b96884a6bd949c13ca017d98ac21b8ea3045e1"},
++    {"R94.BIN", 252700u, "c05f53803f3096d1ff3854bab8a0afebf98e6e9b564e76a1d619f94d7d9158d6"},
++    {"R94ENECG.BIN", 349156u, "02f9ae67cd86d794baea28e4cf70c08cd58f9bcddd6531f7c8da05d2cb244c50"},
++    {"R94NBG0.SCL", 143360u, "aab8fb00c8d32b2064d83c0fca005cc57dac7de6635c821b8a3f38cd2da0641e"},
++    {"R94SE.SND", 350382u, "36ab22abfc39778445a0accbb0092620a1891fcf8c4b99981a18f1aa33c33db0"},
++    {"R94SEQ.SND", 8770u, "143280cc3d81c651f4782db190ef4d034c42c6545f95cdd7d668d29c59bd0971"},
++    {"R94VOI01.P16", 2342912u, "4da25ceed0a86934f66da8bce361254bfca90dd105ede036b6303752a8489a37"},
++    {"R95.BIN", 273856u, "857831794970e49157b4418283b9fb45abcd698f9e55cfeaae5b5679e501e1ce"},
++    {"R95ENECG.BIN", 408732u, "8ad2ba8cdee080246bda71ce374a80d5ef6dcffd2fb9d8b42dc6a92f61370aef"},
++    {"R95MAIN.P16", 1064960u, "e4cfea68466e1bfd31d4da88097cb1c0b0c4e15960baf9a34f2bf6db761d9db4"},
++    {"R95OVER.P16", 2277376u, "7ab1aea80788e81adf1034748d3cc3e50ecf133bbf27a834da010cc567d57338"},
++    {"R95SE.SND", 371578u, "0c107086d3ae8472cea1f2ff87b16b902a20e21e32ab0153903e8128ff285b60"},
++    {"R95SEQ.SND", 454u, "760ee20b99c945a674c4acc7430a224b1dc10e9add8da383c562082d82647fed"},
++    {"R96.BIN", 245182u, "589d72fad926916f469a6e3522a76b3b1dd18040a3b9fc683b4452f774ead8c1"},
++    {"R96ENECG.BIN", 342620u, "8b7de50ee137ce7e0c90800b5c33c797461789ac9444cbeba13cb7ee3e4a5908"},
++    {"R96NBG0.SCL", 286976u, "765671aea57f55d87f451999a20ce95c59c8afa373a535b1efe085206085c302"},
++    {"R96NBG1.SCL", 193792u, "b1829276e9fe72751bbc0cfb1e0fc82629d2f8d9ef7d9d0ee98e4d6e98e1012e"},
++    {"R96NBG2.SCL", 71936u, "fa6a1a2c8acd51e33565b0c13348995edaad6fd99a46f57b0be55bc571aa9027"},
++    {"R96PIC.BIN", 689664u, "7b2f4a6896b4e9566199bb52f71d6ea6190c09e963a7d92a30a67271b3fc8d6c"},
++    {"R96VOI01.P16", 28278784u, "dff1572b6389c0985641e983a094b9287a1171a2954d7136e4a8626ed7377c54"},
++    {"R97.BIN", 229212u, "7b067c863704adcd0d7c71519695ea2f7abc4adb02102668eec0317e14e3fb43"},
++    {"R97CG1.SCL", 491520u, "43adbf05ee36d6713da0b251bfcf8fd4c249149fdf6689e7ab9a81cec1141e56"},
++    {"R97CG2.SCL", 322560u, "a180ce5687857d636ff3a210aca78bbf8832a4f18d6e657799cd019dc1bea6f6"},
++    {"R97ENECG.BIN", 240572u, "450c3c5fcb3f9e30e928fb9abbc3d4fdfcbd91cb59197105d79db16f62bb9a4b"},
++    {"RB1INTR.P16", 2834432u, "ffec8bedc8e964e5b6b4ab390feed6d313040a3c660d821fe50b01ffc9b545f6"},
++    {"RB2INTR.P16", 638976u, "998dd4a6245b707880005d2ea475d2d4fb77f83228d686b074f8be0c22263fc5"},
++    {"RB2MAIN.P16", 10354688u, "f9b2568f0f3ef7c0d5ee62472abe2ecfe1712f77630fce44d2a4735ddd3b3ed2"},
++    {"STAGECLR.P16", 1138688u, "bed91c41fa070f0e825c7b8768ac2b188a25354c283b5a5d0b8b9204cc0facb7"},
++    {"SUBTITLE.BIN", 115752u, "dc81a9134dbad231a4a92b5e72110c9369312a7890661b475bc3e52ca8afb974"},
++    {"TIT.BIN", 26648u, "aabb0e664103659214da1267db12c862b3c3f450d5e504f9b427d5fcce365300"},
++    {"TIT1.B24", 215040u, "d318f6649049f4f38ee7ac635e25cdf0b36b717ef18fce152fd6e98ccc852914"},
++    {"TIT2.B24", 215040u, "3e8bd48bf6176b1c41c08639f9bbfbabee9d991f596d96ae90356f76a1ed513d"},
++    {"TRCG.BIN", 187712u, "c98a087433da1c1a85f94c9d62e6c527122f82035bc09c06b472afecfddffe77"},
++};
++inline constexpr DiscFileSpec kJapaneseVoiceFiles[] = {
++    {"APT.CPK", 40237600u, "b921b104aee5ded3fc0cb025fa877c0377b440ab2d8940d8e11f53506d21a9a1"},
++    {"BPT.CPK", 25686044u, "4df4ae62712126a8b3449841246c5e0ff3338cbef2f786b8eb44695001f151b2"},
++    {"CPT.CPK", 26683924u, "f8ccfb739051a0505d0f338aad3b0a16cba73599f4d600895f01940cd19f3563"},
++    {"ENDING.P16", 47022080u, "ecdb6d0c843c4c9cfa48b262d7c2187922d389689fb540369334813be8b1f4d9"},
++    {"R11VOI01.P16", 1687552u, "76f4921d5969fa3add42d1689cb24eb19e947863ddec31eb3d7e8b601cafed63"},
++    {"R11VOI02.P16", 835584u, "b1ecd62870ed1f865c14e84d653776d7263c5f02d55bb104dbb9570b99c035c5"},
++    {"R19CLR.P16", 10698752u, "ecabd6763002b5c8b13c4e77e18205cb8daa5f23809b14d1d65bbdbb010dc1ac"},
++    {"R29CLR.P16", 10584064u, "5b781ba06aa976451beca128f20fab7127991793795f1cd6e136cafb78797f4f"},
++    {"R39CLR.P16", 10805248u, "507020f44c500b4bba56fefda836e886e0e9c82c6648d68e482e4f2aaa97ac7f"},
++    {"R43VOI01.P16", 221184u, "c0ceba685db2c991e0002eee6b7e59577c94e5310ae828d7805fd365694325a9"},
++    {"R43VOI02.P16", 319488u, "fa1d178d6954d7094c0b30df21a0b4d520758cc8c64ba40cbd2f9039a5cc3418"},
++    {"R43VOI05.P16", 229376u, "4f062586fe4ae7d61ee0f7f212836569b1402da429972f32a638a7158ef6d306"},
++    {"R43VOI06.P16", 139264u, "5339bd0dca604ca1da582b695bbf0b0551792198781be494f26fd8c0fe8bbd63"},
++    {"R43VOI07.P16", 311296u, "df62bb401962aba961ea2c5adfc77fadef89e30736eb25692f592d4111a4f444"},
++    {"R43VOI11.P16", 540672u, "951e113962037b47885406cb19b55bb51ea4fc11822269d07d811a88f1f799a3"},
++    {"R43VOI15.P16", 393216u, "9d14b7a6391ce82eaa67a6e40810fddb09bb1195beeaf6a0aeab84ee2f6e3b2e"},
++    {"R43VOI17.P16", 278528u, "16a6db8a2657ea5cd20e2f48cbc8a752463c1823f9cd88284343283d252ed653"},
++    {"R43VOI18.P16", 303104u, "89a3f34a551b041c4ee24f040bbc2eb586d58ae94fcafcbd81daeeb0c7d94c7b"},
++    {"R43VOI35.P16", 1220608u, "2d83d1890a01f17bcaf994e7597f937b430b7e06d8b7a22f47d6efb7f74ee557"},
++    {"R43VOI36.P16", 1081344u, "7569a601b5722b33038f6eecdaf6e32840b6f6a3545fad502222dc173ec1e694"},
++    {"R49CLR.P16", 10756096u, "4536a6aa0d0528d043d4204c799c8ebf913f45718b98e51117c6b30f55f3d751"},
++    {"R53VOI01.P16", 5586944u, "471a17c295534ee2bf22f0fb2b7edb5c0280359cb4b69b735664d483500a4eea"},
++    {"R53VOI02.P16", 1236992u, "0c0dfde421e67119d1f5aee3773c5e54038a24ae99383a0f491c4f0e8e9f777e"},
++    {"R91VOI01.P16", 3284992u, "7af8723a627ac702ce49692d4437217d95bddbf61ceb02a1b5aa69fbca9b9477"},
++    {"R91VOI02.P16", 3317760u, "13fa1b67974cecbe12a886c1f53b70303904b466c5400da9bb7e21078a5df533"},
++    {"R91VOI03.P16", 3399680u, "726f3e9d9e24840f6442166536175b81bd24213e10d1462c43dda8e6250e0685"},
++    {"R91VOI04.P16", 3227648u, "fefbb00f7463090f98e8d03e7348e405b3515190e53e4fbe49a9bcdd6661f61a"},
++    {"R91VOI05.P16", 3219456u, "75a1167d0fbf185560adb80a2586ebe07197c2c756b1017c3cfb7fd16ac3e0de"},
++    {"R91VOI06.P16", 2187264u, "c618d36c266accc2916129188247dfb739da7e6adef6cbd3b4d8e86a2e170869"},
++    {"R95OVER.P16", 2277376u, "e1124e145c2eccebdc69834bd82f702e791b82777d2f34904e844242d2a237e5"},
++    {"R96VOI01.P16", 28672000u, "257d300b09dcb9a01dbc99bc82f070d024f9639623fe27241e44c3f9c9dfcb29"},
++    {"STAGECLR.P16", 1138688u, "802670e418512f11f964f4a7cbc2778242a4d414216cd7131377d1c29adaadc2"},
++};
++inline constexpr DiscFileSpec kJapaneseKeyFiles[] = {
++    {"CPT.BIN", 25324u, "4f3632ea69c858bca4a020f4935618924de5bcdedaae2ec5198947f10b20d2e8"},
++    {"R19SEQ.SND", 704u, "65e638d70cba7e29392b96e39d0d242a074993e58dcaacb11932a1d52367ab35"},
++    {"R42SEQ.SND", 8396u, "12d4c1864ca66c86933b5efa146a1884ca0fa6f538e0922db56e31216a2b9168"},
++};
++inline constexpr const char *kKeyFileNames[] = {"CPT.BIN", "R19SEQ.SND", "R42SEQ.SND"};
+diff --git a/port/frontend_sdl.cpp b/port/frontend_sdl.cpp
+index ff1c408..68a4441 100644
+--- a/port/frontend_sdl.cpp
++++ b/port/frontend_sdl.cpp
+@@ -2,7 +2,6 @@
+ // Copyright (C) 2026 Tommy McLeroy. Part of satrecomp: https://github.com/tmcleroy/satrecomp
+ // Windowed frontend: SDL3 window, audio and input around Port::RunFrame().
+ #include "bindings.h"
+-#include "disc_verify.h"
+ #include "frame_pacer.h"
+ #include "game.h"
+ #include "hud.h"
+@@ -93,7 +92,9 @@ int RunWindowed(Port &port) {
+     //   SATRECOMP_WINDOW_HIDDEN=1          the window is made but not shown, and the program stays in the background
+     //   SATRECOMP_WINDOW_KEYS=PASS:KEY,... on that pass of the loop below the key goes down as from the keyboard
+     //                                      (F1 to F12, ESC, MINUS, EQUALS); or SHOT=path, the picture as it was
+-    //                                      last shown; or FEATURE=name=value, as the menu would set it; or QUIT
++    //                                      last shown; or FEATURE=name=value, as the menu would set it; or QUIT;
++    //                                      or PRESS=BUTTONS=FRAMES, the pad's buttons (hexadecimal) for so long;
++    //                                      or MENU=keys, presses in the open menu (u d l r a b)
+     //   SATRECOMP_WINDOW_LOG=1             a line whenever the game stops or goes on, or the speed or the note
+     //                                      changes, and every 60 frames, with the time
+     const bool testHidden = getenv("SATRECOMP_WINDOW_HIDDEN") != nullptr, testLog = getenv("SATRECOMP_WINDOW_LOG") != nullptr;
+@@ -194,7 +195,7 @@ int RunWindowed(Port &port) {
+ #endif
+         flags |= SDL_WINDOW_RESIZABLE | (port.gpu || shade ? SDL_WINDOW_HIGH_PIXEL_DENSITY : 0) | (shade ? SDL_WINDOW_OPENGL : 0) |
+                  (testHidden ? SDL_WINDOW_HIDDEN : 0);
+-        window = SDL_CreateWindow("satrecomp", width, height, flags);
++        window = SDL_CreateWindow("Astal", width, height, flags);
+         if (!window) {
+             fprintf(stderr, "SDL window: %s\n", SDL_GetError());
+             return false;
+@@ -474,9 +475,11 @@ int RunWindowed(Port &port) {
+             menuDirty = true;
+         }
+     };
++    bool gamePaused = false; // (as it was after the last frame)
+     auto quickState = [&](bool save) {
+         std::string error;
+         const std::string path = port.StatePath(port.menu.Slot());
++        gamePaused = gamePaused && save; // (a state loaded may be of a paused game: seen as one just paused)
+         if (!(save ? port.SaveState(path, error) : port.LoadState(path, error))) {
+             fprintf(stderr, "state %d: %s\n", port.menu.Slot(), error.c_str());
+         }
+@@ -552,6 +555,18 @@ int RunWindowed(Port &port) {
+         }
+     };
+ 
++    // The game's own menus and pause: its title screen offers Continue and Quit, and pausing it opens the menu (not for a
++    // movie, which plays the original game)
++    const bool withMenus = port.opt.moviePlay.empty() && port.opt.movieRecord.empty();
++    {
++        std::error_code ec;
++        satrecomp::TheHost().menus = withMenus;
++        satrecomp::TheHost().quickSave = std::filesystem::is_regular_file(port.QuickSavePath(), ec);
++    }
++    bool menuWasOpen = false;
++    uint64_t pressUntil = 0;
++    uint64_t pauseShown = 0; // (the frame the game was paused at, until the menu opens: once its pause is drawn)
++
+     const double kFrameNs = FramePacer::kNtscTickNs; // NTSC Saturn field rate
+ #ifdef __ANDROID__
+     const bool speedLog = true;
+@@ -675,6 +690,21 @@ int RunWindowed(Port &port) {
+                 if (equals != std::string::npos) {
+                     satrecomp::SetFeatureValue(step.what.substr(8, equals - 8).c_str(), atoi(step.what.c_str() + equals + 1));
+                 }
++            } else if (step.what.rfind("PRESS=", 0) == 0) {
++                const size_t equals = step.what.find('=', 6);
++                port.presses.push_back({static_cast<uint16_t>(strtoul(step.what.c_str() + 6, nullptr, 16)),
++                                        equals == std::string::npos ? 3 : atoi(step.what.c_str() + equals + 1)});
++            } else if (step.what.rfind("MENU=", 0) == 0) {
++                for (const char key : step.what.substr(5)) {
++                    if (key == 'b' && port.menu.IsOpen()) {
++                        port.MenuAct(port.menu.Press(recomp::kMenuBack));
++                    } else if (port.menu.IsOpen()) {
++                        port.MenuAct(port.menu.Buttons(key == 'u' ? kPadUp : key == 'd' ? kPadDown : key == 'l' ? kPadLeft : key == 'r' ? kPadRight : kPadA));
++                    }
++                }
++                menuDirty = true;
++            } else if (step.what.rfind("SHOT=", 0) == 0 && port.menu.IsOpen() && !menuPicture.empty()) {
++                WritePng(step.what.substr(5).c_str(), menuPicture.data(), menuWidth, menuHeight);
+             } else if (step.what.rfind("SHOT=", 0) == 0) {
+                 // (shaded: what the preset drew, as the window shows it)
+                 std::vector<uint32_t> drawn;
+@@ -883,6 +913,8 @@ int RunWindowed(Port &port) {
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_SOUTH) ? recomp::kMenuConfirm : 0;
+                 menuNow |= SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_EAST) ? recomp::kMenuBack : 0;
+             });
++            // (Start, which pauses the game, goes on with it as well)
++            const bool startPressed = (pressed & kPadStart) && !keys[SDL_SCANCODE_RETURN] && !keys[SDL_SCANCODE_SPACE];
+             menuNow |= touch.Menu();
+             unsigned menuPressed = menuNow & ~previousMenu;
+             previousMenu = menuNow;
+@@ -890,7 +922,9 @@ int RunWindowed(Port &port) {
+                 menuPressed = 0;
+             }
+             if (port.menu.IsOpen()) {
+-                if (!rebindWaiting && menuPressed) {
++                if (!rebindWaiting && startPressed && !menuPressed) {
++                    port.menu.Close();
++                } else if (!rebindWaiting && menuPressed) {
+                     const Menu::Action act = port.menu.Press(menuPressed);
+                     if (act == Menu::Action::Rebind) {
+                         rebindTarget = port.menu.LastRebindTarget();
+@@ -903,13 +937,6 @@ int RunWindowed(Port &port) {
+                         port.menu.SetControlsState(&g_bindings, padSlots.slotTypes[0], padSlots.slotTypes[1]);
+                         port.menu.Refresh();
+                         port.menu.Note("Controls reset to defaults.");
+-                    } else if (act == Menu::Action::DiscInstaller) {
+-                        std::string newDisc, pressing;
+-                        if (RunDiscPickerDialog(window, port.opt.settingsPath, newDisc, pressing, false)) {
+-                            port.menu.Note("Installed Astal (USA) (" + pressing + "). Restart to use the new disc.");
+-                        } else {
+-                            port.menu.Note("Disc installer cancelled.");
+-                        }
+                     } else {
+                         port.MenuAct(act);
+                     }
+@@ -943,10 +970,33 @@ int RunWindowed(Port &port) {
+                 });
+             }
+             satrecomp::Look() = look;
++            if (port.loaded) {
++                port.loaded = false;
++                heldAtClose = pads[0];
++            }
+             heldAtClose &= pads[0];
+             port.pad[0] = pads[0] & ~heldAtClose;
+             port.pad[1] = pads[1];
+         }
++        // The menu closed over a paused game, however it was: on with the game
++        if (menuWasOpen && !port.menu.IsOpen() && port.presses.empty() && withMenus && satrecomp::FeatureValue("pause_menu") == 0) {
++            port.LeavePause();
++        }
++        menuWasOpen = port.menu.IsOpen();
++        // Presses made for the player, each until the game has run its frames
++        if (!port.menu.IsOpen()) {
++            while (!port.presses.empty() && pressUntil && port.frame >= pressUntil) {
++                port.presses.erase(port.presses.begin());
++                pressUntil = 0;
++            }
++            if (!port.presses.empty()) {
++                if (!pressUntil) {
++                    pressUntil = port.frame + static_cast<uint64_t>(port.presses.front().frames);
++                }
++                port.pad[0] = port.presses.front().buttons;
++                port.pad[1] = 0;
++            }
++        }
+ 
+         if (audio.stream) {
+             silent = port.menu.muted;
+@@ -1028,6 +1078,22 @@ int RunWindowed(Port &port) {
+         if (port.menu.Speed() != 100) {
+             audio.pending.clear(); // (no sound in slow motion)
+         }
++        if (!port.note.empty()) {
++            note(port.note);
++            port.note.clear();
++        }
++        // The game has just been paused (or a state of it paused been loaded): the menu, over its picture
++        const bool pausedNow = withMenus && satrecomp::TheGame().paused && satrecomp::TheGame().paused();
++        if (pausedNow && !gamePaused && satrecomp::FeatureValue("pause_menu") == 0 && !port.menu.IsOpen()) {
++            pauseShown = port.frame;
++        }
++        gamePaused = pausedNow;
++        if (pauseShown && (!pausedNow || port.menu.IsOpen())) {
++            pauseShown = 0;
++        } else if (pauseShown && port.frame >= pauseShown + 2) {
++            pauseShown = 0;
++            toggleMenu();
++        }
+ 
+         if (audio.stream && !audio.pending.empty()) {
+             // Drop audio rather than fall behind when running unthrottled
+@@ -1158,115 +1224,4 @@ int RunWindowed(Port &port) {
+     return 0;
+ }
+ 
+-bool RunDiscPickerDialog(SDL_Window *win, const std::string &settingsPath,
+-                         std::string &outDiscPath, std::string &outPressing, bool isFirstRun) {
+-    outDiscPath.clear();
+-    outPressing.clear();
+-    if (isFirstRun) {
+-        SDL_ShowSimpleMessageBox(
+-            SDL_MESSAGEBOX_INFORMATION,
+-            "Astal - First-Run Setup",
+-            "Select your own Astal (USA) disc image (.cue or .zip).\n\n"
+-            "Supported pressings: Astal (USA) (1S), (2S), and (3S).\n"
+-            "Both Track 1 and Track 2 SHA-256 hashes will be verified.\n"
+-            "If a .zip archive is selected, its disc tracks will be extracted to your user data folder.",
+-            win);
+-    }
+-
+-    struct DialogState {
+-        std::mutex mu;
+-        bool done = false;
+-        std::string chosen;
+-    };
+-
+-    const SDL_DialogFileFilter filters[] = {
+-        {"Astal Disc Image (*.cue, *.zip)", "cue;zip"},
+-        {"All files", "*"},
+-    };
+-
+-    for (;;) {
+-        DialogState state;
+-        SDL_ShowOpenFileDialog(
+-            [](void *userdata, const char *const *filelist, int /*filter*/) {
+-                auto *s = static_cast<DialogState *>(userdata);
+-                std::lock_guard<std::mutex> lock(s->mu);
+-                if (filelist && filelist[0]) {
+-                    s->chosen = filelist[0];
+-                }
+-                s->done = true;
+-            },
+-            &state,
+-            win,
+-            filters,
+-            2,
+-            nullptr,
+-            false);
+-
+-        for (;;) {
+-            SDL_Event ev;
+-            while (SDL_PollEvent(&ev)) {
+-            }
+-            {
+-                std::lock_guard<std::mutex> lock(state.mu);
+-                if (state.done) {
+-                    break;
+-                }
+-            }
+-            SDL_Delay(16);
+-        }
+-
+-        if (state.chosen.empty()) {
+-            return false;
+-        }
+-
+-        const std::filesystem::path extractRoot =
+-            settingsPath.empty() ? std::filesystem::path("disc")
+-                                 : (std::filesystem::path(settingsPath).parent_path() / "disc");
+-        const DiscVerifyResult verify = PrepareAstalDisc(state.chosen, extractRoot);
+-        if (verify.ok) {
+-            const std::string resolved = verify.resolvedCuePath.empty() ? state.chosen : verify.resolvedCuePath;
+-            SaveVerifiedDiscToSettings(settingsPath, resolved, verify);
+-            outDiscPath = resolved;
+-            outPressing = verify.pressing.empty() ? "3S" : verify.pressing;
+-            return true;
+-        }
+-
+-        fprintf(stderr, "Disc verification failed: %s\n", verify.reason.c_str());
+-        const SDL_MessageBoxButtonData buttons[] = {
+-            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Choose Another"},
+-            {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, isFirstRun ? "Quit" : "Cancel"},
+-        };
+-        const std::string body = verify.reason + "\n\nSelected file:\n" + state.chosen;
+-        const SDL_MessageBoxData box{
+-            SDL_MESSAGEBOX_ERROR,
+-            win,
+-            "Unsupported Disc Image",
+-            body.c_str(),
+-            2,
+-            buttons,
+-            nullptr,
+-        };
+-        int buttonId = 0;
+-        if (!SDL_ShowMessageBox(&box, &buttonId) || buttonId != 1) {
+-            return false;
+-        }
+-    }
+-}
+-
+-bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDiscPath) {
+-    outDiscPath.clear();
+-    const bool didInit = SDL_Init(SDL_INIT_VIDEO);
+-    if (!didInit) {
+-        fprintf(stderr, "Astal first-run setup requires a display or --disc <Astal (USA) (1S/2S/3S).cue|.zip>: %s\n", SDL_GetError());
+-        return false;
+-    }
+-
+-    SDL_Window *win = SDL_CreateWindow("Astal - Select Disc Image", 640, 240, SDL_WINDOW_HIDDEN);
+-    std::string pressing;
+-    const bool ok = RunDiscPickerDialog(win, settingsPath, outDiscPath, pressing, true);
+-    if (win) SDL_DestroyWindow(win);
+-    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+-    return ok;
+-}
+-
+ } // namespace port
+diff --git a/port/installer.cpp b/port/installer.cpp
+new file mode 100644
+index 0000000..05501ea
+--- /dev/null
++++ b/port/installer.cpp
+@@ -0,0 +1,468 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "installer.h"
++
++#include <algorithm>
++#include <cstring>
++#include <map>
++#include <memory>
++#include <system_error>
++
++namespace port {
++
++namespace fs = std::filesystem;
++
++namespace {
++
++#include "disc_manifest.inc"
++
++constexpr uint32_t kTrack1Sectors = 261677, kTrack2Sectors = 9075, kTrack2Pause = 149;
++constexpr uint32_t kRaw = 2352;
++const char *const kCueName = "Astal (USA).cue";
++const char *const kTrackNames[] = {"Astal (USA) (Track 1).bin", "Astal (USA) (Track 2).bin"};
++const char *const kCueText = "FILE \"Astal (USA) (Track 1).bin\" BINARY\n"
++                             "  TRACK 01 MODE1/2352\n"
++                             "    INDEX 01 00:00:00\n"
++                             "FILE \"Astal (USA) (Track 2).bin\" BINARY\n"
++                             "  TRACK 02 AUDIO\n"
++                             "    INDEX 00 00:00:00\n"
++                             "    INDEX 01 00:01:74\n";
++
++struct Closer {
++    void operator()(FILE *file) const {
++        fclose(file);
++    }
++};
++using File = std::unique_ptr<FILE, Closer>;
++
++File Create(const fs::path &path) {
++    return File(fopen(path.string().c_str(), "wb"));
++}
++
++// Written, and really on the disc (a full disc may only show when the file is closed)
++bool Finish(File &file) {
++    FILE *raw = file.release();
++    const bool ok = raw && fflush(raw) == 0 && !ferror(raw);
++    return raw && fclose(raw) == 0 && ok;
++}
++
++bool FileMatches(const DiscFiles &disc, const DiscFileSpec &spec, std::vector<uint8_t> &data) {
++    return disc.Read(spec.name, data) && data.size() == spec.size && Sha256::HashBytes(data.data(), data.size()) == spec.sha256;
++}
++
++const DiscFileSpec *Named(const DiscFileSpec *begin, const DiscFileSpec *end, const char *name) {
++    const DiscFileSpec *at = std::find_if(begin, end, [&](const DiscFileSpec &spec) { return !strcmp(spec.name, name); });
++    return at == end ? nullptr : at;
++}
++
++// The sectors of the disc as the standard image's two files have them: the first track from its start, and the second
++// from its pause
++bool TrackSector(const DiscImage &image, int track, uint32_t sector, uint8_t *out) {
++    for (const DiscImage::Track &t : image.Tracks()) {
++        if (t.number != track + 1) {
++            continue;
++        }
++        if (track == 0) {
++            return !t.audio && image.ReadRaw(t, sector, out);
++        }
++        if (!t.audio) {
++            return false;
++        }
++        if (sector >= kTrack2Pause) {
++            return image.ReadRaw(t, sector - kTrack2Pause, out);
++        }
++        return t.pregap >= kTrack2Pause && image.ReadPregap(t, sector + t.pregap - kTrack2Pause, out);
++    }
++    return false;
++}
++
++// A sector whose image has only its 2048 bytes, or none of it, given what goes before them
++void SectorHeader(uint32_t lba, uint8_t *sector) {
++    sector[0] = sector[11] = 0;
++    memset(sector + 1, 0xFF, 10);
++    const uint32_t fad = lba + 150;
++    const auto bcd = [](uint32_t v) { return static_cast<uint8_t>((v / 10) << 4 | v % 10); };
++    sector[12] = bcd(fad / 75 / 60);
++    sector[13] = bcd(fad / 75 % 60);
++    sector[14] = bcd(fad % 75);
++    sector[15] = 1;
++}
++
++struct Copied {
++    bool stopped = false, written = false;
++    std::string sha256[2];
++    uint64_t sizes[2] = {};
++};
++
++// Both tracks into `folder`, hashed on the way. What the image has not got is left silent (or zero).
++Copied CopyTracks(const DiscImage &image, const fs::path &folder, const InstallerUi &ui) {
++    Copied result;
++    uint32_t sectors[2] = {kTrack1Sectors, kTrack2Sectors};
++    for (const DiscImage::Track &t : image.Tracks()) {
++        if (t.number == 1 && !t.audio && image.Tracks().size() == 1) {
++            sectors[0] = std::max(sectors[0], std::min(t.endFAD - t.startFAD + 1, 400000u)); // (a disc laid out otherwise)
++        }
++    }
++    uint64_t done = 0;
++    const uint64_t total = sectors[0] + sectors[1];
++    std::vector<uint8_t> buffer(static_cast<size_t>(kRaw) * 512);
++    for (int track = 0; track < 2; track++) {
++        File out = Create(folder / kTrackNames[track]);
++        if (!out) {
++            return result;
++        }
++        Sha256 hash;
++        size_t held = 0;
++        for (uint32_t s = 0; s < sectors[track]; s++) {
++            uint8_t *at = buffer.data() + held;
++            memset(at, 0, kRaw);
++            if (!TrackSector(image, track, s, at)) {
++                memset(at, 0, kRaw);
++            }
++            if (track == 0 && at[1] != 0xFF) {
++                SectorHeader(s, at);
++            }
++            held += kRaw;
++            if (held == buffer.size() || s + 1 == sectors[track]) {
++                hash.Update(buffer.data(), held);
++                if (fwrite(buffer.data(), 1, held, out.get()) != held) {
++                    return result;
++                }
++                result.sizes[track] += held;
++                done += held / kRaw;
++                held = 0;
++                if (!ui.progress("Reading the disc", static_cast<double>(done) / static_cast<double>(total))) {
++                    result.stopped = true;
++                    return result;
++                }
++            }
++        }
++        if (!Finish(out)) {
++            return result;
++        }
++        result.sha256[track] = hash.FinalHex();
++    }
++    File cue = Create(folder / kCueName);
++    result.written = cue && fputs(kCueText, cue.get()) >= 0 && Finish(cue);
++    return result;
++}
++
++bool IsImage(const std::string &extension) {
++    static const char *const kKinds[] = {".cue", ".chd", ".mds", ".mdf", ".iso", ".bin", ".img"};
++    return std::any_of(std::begin(kKinds), std::end(kKinds), [&](const char *kind) { return extension == kind; });
++}
++
++// A .zip's image, unpacked into `folder`; the file of it to open, or "" and why not
++std::string Unpack(const std::string &zip, const fs::path &folder, const InstallerUi &ui, std::string &problem, bool &stopped) {
++    File file(fopen(zip.c_str(), "rb"));
++    std::vector<detail::ZipEntry> entries;
++    if (!file || !detail::ReadZipDirectory(file.get(), entries)) {
++        problem = "This .zip file cannot be read.";
++        return {};
++    }
++    std::vector<const detail::ZipEntry *> wanted;
++    uint64_t total = 0, done = 0;
++    for (const detail::ZipEntry &entry : entries) {
++        if (!detail::IsSafeZipEntryName(entry.name)) {
++            problem = "This .zip file has an unsafe path in it.";
++            return {};
++        }
++        if (IsImage(detail::LowerExt(entry.name))) {
++            wanted.push_back(&entry);
++            total += entry.uncompSize;
++        }
++    }
++    if (wanted.empty()) {
++        problem = "There is no disc image in this .zip file.";
++        return {};
++    }
++    std::error_code ec;
++    fs::create_directories(folder, ec);
++    if (const auto space = fs::space(folder, ec); !ec && space.available < total + total / 8) {
++        problem = "There is not enough free space to unpack this .zip file.";
++        return {};
++    }
++    std::string open;
++    int best = 99;
++    for (const detail::ZipEntry *entry : wanted) {
++        const fs::path name = fs::path(entry->name).filename(), to = folder / name;
++        File out = Create(to);
++        const bool ok = out && detail::StreamZipEntry(file.get(), *entry, [&](const uint8_t *data, size_t size) {
++            done += size;
++            if (!ui.progress("Unpacking", total ? static_cast<double>(done) / static_cast<double>(total) : 1)) {
++                stopped = true;
++                return false;
++            }
++            return fwrite(data, 1, size, out.get()) == size;
++        });
++        if (!ok || !Finish(out)) {
++            problem = stopped ? "" : "This .zip file could not be unpacked (it may be damaged, or the drive full).";
++            return {};
++        }
++        // (the file that describes the others, if there is one)
++        static const char *const kOrder[] = {".cue", ".mds", ".chd", ".iso", ".mdf", ".img", ".bin"};
++        const std::string extension = detail::LowerExt(name);
++        const int rank = static_cast<int>(std::find(std::begin(kOrder), std::end(kOrder), extension) - std::begin(kOrder));
++        if (rank < best) {
++            best = rank;
++            open = to.string();
++        }
++    }
++    return open;
++}
++
++// Only what the installer itself makes in a folder, and the folder if that leaves it empty
++int RemoveKnown(const fs::path &folder, const std::vector<std::string> &names) {
++    int removed = 0;
++    std::error_code ec;
++    for (const std::string &name : names) {
++        removed += fs::remove(folder / name, ec) ? 1 : 0;
++    }
++    fs::remove(folder, ec); // (refused when something else is in it)
++    return removed;
++}
++
++std::vector<std::string> DiscNames() {
++    return {kCueName, kTrackNames[0], kTrackNames[1]};
++}
++
++InstallResult InstallVoices(const DiscFiles &disc, const fs::path &dataDir, const InstallerUi &ui) {
++    InstallResult result;
++    const fs::path folder = VoicesDir(dataDir), incoming = dataDir / "voices-japanese.new";
++    std::error_code ec;
++    fs::create_directories(incoming, ec);
++    std::vector<std::string> names;
++    const auto giveUp = [&](InstallResult::Kind kind, const std::string &why) {
++        RemoveKnown(incoming, names);
++        result.kind = kind;
++        result.message = why;
++        return result;
++    };
++    std::vector<uint8_t> data;
++    size_t done = 0;
++    for (const DiscFileSpec &spec : kJapaneseVoiceFiles) {
++        names.push_back(spec.name);
++        if (!ui.progress("Installing the Japanese voices", static_cast<double>(done++) / static_cast<double>(std::size(kJapaneseVoiceFiles)))) {
++            return giveUp(InstallResult::Cancelled, "Cancelled.");
++        }
++        if (!FileMatches(disc, spec, data)) {
++            return giveUp(InstallResult::Failed, std::string("This looks like a Japanese disc, but ") + spec.name + " on it is not as it should be.");
++        }
++        File out = Create(incoming / spec.name);
++        if (!out || fwrite(data.data(), 1, data.size(), out.get()) != data.size() || !Finish(out)) {
++            return giveUp(InstallResult::Failed, "The voices could not be written to " + incoming.string() + ".");
++        }
++    }
++    RemoveKnown(folder, names);
++    fs::rename(incoming, folder, ec);
++    if (ec) {
++        return giveUp(InstallResult::Failed, "The voices could not be put in " + folder.string() + ".");
++    }
++    result.kind = InstallResult::Voices;
++    result.message = "The Japanese voices are installed. Choose them in Settings, Audio, Voices.";
++    return result;
++}
++
++} // namespace
++
++fs::path InstalledCue(const fs::path &dataDir) {
++    return dataDir / "disc" / kCueName;
++}
++
++fs::path VoicesDir(const fs::path &dataDir) {
++    return dataDir / "voices-japanese";
++}
++
++bool VoicesInstalled(const fs::path &dataDir) {
++    std::error_code ec;
++    return std::all_of(std::begin(kJapaneseVoiceFiles), std::end(kJapaneseVoiceFiles), [&](const DiscFileSpec &spec) {
++        return fs::file_size(VoicesDir(dataDir) / spec.name, ec) == spec.size && !ec;
++    });
++}
++
++DiscRelease ReleaseOf(const DiscFiles &disc) {
++    std::vector<uint8_t> data;
++    bool usa = true, japan = true;
++    for (const char *name : kKeyFileNames) {
++        const DiscFileSpec *of = Named(std::begin(kUsaFiles), std::end(kUsaFiles), name);
++        const DiscFileSpec *ofJapan = Named(std::begin(kJapaneseKeyFiles), std::end(kJapaneseKeyFiles), name);
++        usa = usa && of && FileMatches(disc, *of, data);
++        japan = japan && ofJapan && FileMatches(disc, *ofJapan, data);
++    }
++    return usa ? DiscRelease::Usa : japan ? DiscRelease::Japan : DiscRelease::Unknown;
++}
++
++bool AllFilesMatch(const DiscFiles &disc, const InstallerUi &ui, std::string &problem) {
++    uint64_t total = 0, done = 0;
++    for (const DiscFileSpec &spec : kUsaFiles) {
++        total += spec.size;
++    }
++    std::vector<uint8_t> data;
++    for (const DiscFileSpec &spec : kUsaFiles) {
++        if (!ui.progress("Checking every file", static_cast<double>(done) / static_cast<double>(total))) {
++            problem.clear();
++            return false;
++        }
++        if (!FileMatches(disc, spec, data)) {
++            problem = spec.name;
++            return false;
++        }
++        done += spec.size;
++    }
++    return true;
++}
++
++InstallResult InstallDisc(const std::string &chosen, const fs::path &dataDir, const InstallerUi &ui) {
++    InstallResult result;
++    std::error_code ec;
++    if (!CanWriteTo(dataDir)) {
++        result.message = "Nothing can be written to " + dataDir.string() + ".";
++        return result;
++    }
++    const fs::path unpacked = dataDir / "disc.unpacked", incoming = dataDir / "disc.new", installed = dataDir / "disc";
++    std::vector<std::string> unpackedNames;
++    const auto cleanUp = [&]() {
++        RemoveKnown(incoming, DiscNames());
++        // (made by this installer alone, and only for as long as it works)
++        fs::remove_all(unpacked, ec);
++    };
++    const auto end = [&](InstallResult::Kind kind, const std::string &message) {
++        cleanUp();
++        result.kind = kind;
++        result.message = message;
++        return result;
++    };
++    cleanUp();
++
++    std::string open = chosen;
++    if (detail::LowerExt(chosen) == ".zip") {
++        std::string problem;
++        bool stopped = false;
++        open = Unpack(chosen, unpacked, ui, problem, stopped);
++        if (open.empty()) {
++            return end(stopped ? InstallResult::Cancelled : InstallResult::Failed, stopped ? "Cancelled." : problem);
++        }
++    }
++    DiscFiles disc;
++    if (!disc.Open(open)) {
++        return end(InstallResult::Failed, "This is not a Saturn disc image that can be read. Choose a .cue, .chd, .mds, .iso, .bin or .img file "
++                                          "(or a .zip of one).");
++    }
++    const DiscRelease release = ReleaseOf(disc);
++    if (release == DiscRelease::Japan) {
++        const InstallResult voices = InstallVoices(disc, dataDir, ui);
++        return end(voices.kind, voices.message);
++    }
++    if (release == DiscRelease::Unknown) {
++        return end(InstallResult::Failed, "This is not a disc of Astal that is known here: its first few files are not those of the USA release "
++                                          "(or of the Japanese one, for its voices).");
++    }
++
++    fs::create_directories(incoming, ec);
++    if (const auto space = fs::space(incoming, ec); !ec && space.available < kAstalTrack1Size + kAstalTrack2Size + (16u << 20)) {
++        return end(InstallResult::Failed, "There is not enough free space in " + dataDir.string() + " (650 MB are needed).");
++    }
++    const Copied copied = CopyTracks(disc.Image(), incoming, ui);
++    if (copied.stopped) {
++        return end(InstallResult::Cancelled, "Cancelled.");
++    }
++    if (!copied.written) {
++        return end(InstallResult::Failed, "The disc could not be written to " + incoming.string() + " (is the drive full?).");
++    }
++    DiscVerifyResult verified = MatchAstalPressing(copied.sha256[0], copied.sha256[1], copied.sizes[0], copied.sizes[1], kAstalUSAPressings.data(),
++                                                   kAstalUSAPressings.size());
++    if (!verified.ok) {
++        const int answer = ui.ask("Not the standard disc image",
++                                  "This is not the standard disc image that is asked for, but it seems that it may be usable: the few small files "
++                                  "looked at are right.\n\nTo be sure, every file on it must be checked in full. That takes a few seconds.",
++                                  {"Check every file", "Cancel"});
++        if (answer != 0) {
++            return end(InstallResult::Cancelled, "Cancelled.");
++        }
++        // (the copy that will be played, rather than what it came from)
++        DiscFiles copy;
++        std::string problem;
++        if (!copy.Open((incoming / kCueName).string()) || !AllFilesMatch(copy, ui, problem)) {
++            return problem.empty() ? end(InstallResult::Cancelled, "Cancelled.")
++                                   : end(InstallResult::Failed, "This disc image cannot be used: " + problem + " on it is not as it should be.");
++        }
++        verified.ok = true;
++        verified.pressing = "files";
++    }
++    RemoveKnown(installed, DiscNames());
++    fs::create_directories(installed, ec);
++    for (const std::string &name : DiscNames()) {
++        fs::rename(incoming / name, installed / name, ec);
++        if (ec) {
++            RemoveKnown(installed, DiscNames());
++            return end(InstallResult::Failed, "The disc could not be put in " + installed.string() + ".");
++        }
++    }
++    const std::string cue = InstalledCue(dataDir).string();
++    verified.resolvedCuePath = cue;
++    verified.track1Mtime = FileMtimeTicks(installed / kTrackNames[0]);
++    verified.track2Mtime = FileMtimeTicks(installed / kTrackNames[1]);
++    SaveVerifiedDiscToSettings((dataDir / "settings.ini").string(), cue, verified);
++    result.cuePath = cue;
++    result.pressing = verified.pressing;
++    return end(InstallResult::Game, verified.pressing == "files" ? "The disc is installed. Every file on it was checked."
++                                                                 : "Astal (USA) (" + verified.pressing + ") is installed.");
++}
++
++bool FindInstalledDisc(const fs::path &dataDir, const std::string &settingsPath, std::string &cuePath) {
++    std::error_code ec;
++    const std::string installed = InstalledCue(dataDir).string();
++    if (!fs::is_regular_file(installed, ec)) {
++        return LoadVerifiedDiscFromSettings(settingsPath, cuePath);
++    }
++    if (!IsDiscCacheValid(settingsPath, installed)) {
++        // (moved or copied since it was installed: looked at again, once)
++        DiscVerifyResult verified = VerifyAstalDisc(installed);
++        if (!verified.ok) {
++            DiscFiles disc;
++            std::string problem;
++            InstallerUi quiet;
++            quiet.progress = [](const std::string &, double) { return true; };
++            if (!disc.Open(installed) || !AllFilesMatch(disc, quiet, problem)) {
++                fprintf(stderr, "The installed disc is damaged (%s)\n", problem.c_str());
++                return false;
++            }
++            verified.ok = true;
++            verified.pressing = "files";
++            verified.resolvedCuePath = installed;
++        }
++        SaveVerifiedDiscToSettings(settingsPath, installed, verified);
++    }
++    cuePath = installed;
++    return true;
++}
++
++int DeleteInstall(const fs::path &dataDir, std::string &error) {
++    std::vector<std::string> voices;
++    for (const DiscFileSpec &spec : kJapaneseVoiceFiles) {
++        voices.push_back(spec.name);
++    }
++    int removed = RemoveKnown(dataDir / "disc", DiscNames()) + RemoveKnown(VoicesDir(dataDir), voices);
++    // (as older versions unpacked a .zip)
++    for (const AstalPressingSpec &pressing : kAstalUSAPressings) {
++        const std::string name = std::string("Astal (USA) (") + pressing.name + ")";
++        removed += RemoveKnown(dataDir / "disc" / (std::string("Astal-USA-") + pressing.name),
++                               {name + ".cue", name + " (Track 1).bin", name + " (Track 2).bin"});
++    }
++    std::error_code ec;
++    fs::remove(dataDir / "disc", ec);
++    if (fs::exists(InstalledCue(dataDir), ec)) {
++        error = "Some files could not be deleted from " + dataDir.string() + ".";
++    }
++    const std::string settings = (dataDir / "settings.ini").string();
++    if (fs::is_regular_file(settings, ec)) {
++        recomp::Ini ini(settings);
++        ini.load();
++        for (const char *key : {"path", "verified", "verified_3s", "pressing", "t1_size", "t2_size", "t1_mtime", "t2_mtime"}) {
++            ini.set("disc", key, "");
++        }
++        ini.save();
++    }
++    return removed;
++}
++
++} // namespace port
+diff --git a/port/installer.h b/port/installer.h
+new file mode 100644
+index 0000000..59859a0
+--- /dev/null
++++ b/port/installer.h
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// Putting the player's own disc into the port's data folder, whatever kind of image it is, and taking it out again.
++//
++// A disc is the standard one when both its tracks are, bit for bit, those of a known pressing. Any other image is looked
++// at by its files: first a few small ones, and, if those are the USA release's and the player agrees, every one. A
++// Japanese disc gives its voices only (voices-japanese/), to play over the USA game.
++//
++// What is installed is always the same three files, disc/Astal (USA).cue and its two tracks.
++#pragma once
++
++#include "data_dir.h"
++#include "disc_files.h"
++#include "disc_verify.h"
++
++#include <cstdint>
++#include <filesystem>
++#include <functional>
++#include <string>
++#include <vector>
++
++namespace port {
++
++struct DiscFileSpec {
++    const char *name;
++    uint32_t size;
++    const char *sha256;
++};
++
++// What the installer needs of whoever it works for: windows, or a terminal
++struct InstallerUi {
++    // One of several answers, by its place; the last means no
++    std::function<int(const std::string &title, const std::string &text, const std::vector<std::string> &answers)> ask;
++    std::function<void(const std::string &title, const std::string &text)> tell;
++    // How far it is with something (0 to 1); false: the player wants to stop
++    std::function<bool(const std::string &what, double part)> progress;
++};
++
++enum class DiscRelease { Unknown, Usa, Japan };
++
++// Which release a disc is, by its few small key files
++DiscRelease ReleaseOf(const DiscFiles &disc);
++// Every file of the USA release, whole and as it should be; `problem`: the first that is not
++bool AllFilesMatch(const DiscFiles &disc, const InstallerUi &ui, std::string &problem);
++
++struct InstallResult {
++    enum Kind { Failed, Cancelled, Game, Voices } kind = Failed;
++    std::string message;  // what happened, for the player
++    std::string cuePath;  // Game: the installed disc
++    std::string pressing; // Game: "1S", "2S", "3S", or "files" for one checked file by file
++};
++
++// Installs a disc image (.cue, .chd, .mds or .mdf, .iso, .bin, .img, or a .zip of one) into `dataDir`, and notes a game
++// disc in dataDir/settings.ini
++InstallResult InstallDisc(const std::string &chosen, const std::filesystem::path &dataDir, const InstallerUi &ui);
++
++std::filesystem::path InstalledCue(const std::filesystem::path &dataDir);
++std::filesystem::path VoicesDir(const std::filesystem::path &dataDir);
++bool VoicesInstalled(const std::filesystem::path &dataDir);
++// The disc installed in `dataDir` (or named in its settings, as older versions left it), if it is still whole
++bool FindInstalledDisc(const std::filesystem::path &dataDir, const std::string &settingsPath, std::string &cuePath);
++
++// Takes out what the installer put in `dataDir` (settings and saves stay). How many files that was.
++int DeleteInstall(const std::filesystem::path &dataDir, std::string &error);
++
++} // namespace port
+diff --git a/port/main.cpp b/port/main.cpp
+index bf0fff7..11a799d 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -33,29 +33,9 @@
+ #include <SDL3/SDL_main.h> // (the game is a library whose SDL_main its activity calls: port/android.cpp)
+ #endif
+ 
+-namespace {
+-std::filesystem::path DefaultUserDataDir() {
+-#ifdef _WIN32
+-    if (const char *appdata = std::getenv("APPDATA"); appdata && *appdata) {
+-        return std::filesystem::path(appdata) / "Astal";
+-    }
+-    return std::filesystem::path("Astal");
+-#elif defined(__APPLE__)
+-    if (const char *home = std::getenv("HOME"); home && *home) {
+-        return std::filesystem::path(home) / "Library" / "Application Support" / "Astal";
+-    }
+-    return std::filesystem::path("Astal");
+-#else
+-    if (const char *xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+-        return std::filesystem::path(xdg) / "astal";
+-    }
+-    if (const char *home = std::getenv("HOME"); home && *home) {
+-        return std::filesystem::path(home) / ".local" / "share" / "astal";
+-    }
+-    return std::filesystem::path("astal");
+-#endif
+-}
+-} // namespace
++#include "data_dir.h"
++#include "installer.h"
++#include "setup.h"
+ 
+ #include <algorithm>
+ #include <cstdlib>
+@@ -135,81 +115,57 @@ bool Movie::Save(const std::string &path) const {
+ // launcher's own) and the menu, as the game's are
+ static void RegisterPortFeatures() {
+     satrecomp::Game &game = satrecomp::TheGame();
+-    game.features.push_back({"run_ahead", "Game", "Run-ahead",
+-                             "Reduces input latency by simulating 1 or 2 frames ahead before displaying the result. "
+-                             "Game logic is unchanged, but CPU usage increases 2x-3x. Off (default) uses lowest CPU.",
++    game.features.push_back({"run_ahead", "Gameplay", "Run-ahead",
++                             "Lowers input latency by running 1 or 2 frames ahead. The game plays the same; the processor works 2 to 3 times as hard.",
+                              0, {"Off", "1 frame", "2 frames"}});
+     game.features.push_back({"widescreen", "Display", "Widescreen",
+-                             "Shows more of the stage on the left and right at the same pixel scale without stretching. "
+-                             "4:3 (default): original 320x224 Saturn view. 16:9 (~398x224) and 16:10 (~358x224, great "
+-                             "for Steam Deck): widens all 10 scrolling action stages with edge-anchored HUD; boss arenas, "
+-                             "menus, logos, and cutscenes stay 4:3 with clean black sidebars.",
++                             "Shows more of the stage at both sides, never stretched, in the ten scrolling stages. Bosses, menus and movies stay 4:3.",
+                              satrecomp::kFeatureFirstPage, {"4:3", "16:9", "16:10"}});
+     game.features.push_back({"display_scaling", "Display", "Scaling",
+-                             "Controls how the 320x224 Saturn picture is enlarged to your monitor. Integer (default): "
+-                             "scales by exact whole multiples (4x at 1080p, 9x at 4K) with point sampling and black "
+-                             "bars for zero blur or shimmer. Fit (sharp-bilinear): fills screen height with crisp pixel "
+-                             "interiors and even pixel widths. Fit (nearest): fills height with raw nearest-neighbor. "
+-                             "Smooth: soft bilinear filter.",
++                             "Integer: whole multiples, the sharpest. Fit: fills the height, sharp or nearest. Smooth: fills it with a soft filter.",
+                              0, {"Integer", "Fit (sharp-bilinear)", "Fit (nearest)", "Smooth"}});
+     game.features.push_back({"display_shape", "Display", "Picture shape",
+-                             "Controls pixel proportions. 4:3 (default): authentic NTSC CRT TV proportions where Saturn "
+-                             "pixels are slightly wider than tall (or true 16:9 / 16:10 in widescreen). Square pixels: "
+-                             "forces exact 1:1 square pixels (slightly narrower picture, ideal for exact NxN pixel "
+-                             "grids). Fill: stretches the picture to fill the entire window (distorts aspect ratio).",
++                             "4:3: as on a television of the time. Square pixels: a little narrower. Fill: stretched to the whole window.",
+                              0, {"4:3", "Square pixels", "Fill"}});
+     game.features.push_back({"high_res_sprites", "Display", "High-res sprites & zoom",
+-                             "Off (default): renders at native 320x224 Saturn resolution (100% original pixels). "
+-                             "On (enhancement): draws scaled/rotated VDP1 sprites and zoomed VDP2 backgrounds directly "
+-                             "at your output resolution using point-sampled original textures for cleaner diagonal edges.",
++                             "On: scaled and rotated sprites and zoomed backgrounds are drawn at your screen's resolution. Off: original pixels.",
+                              0, {"Off", "On"}});
+     game.features.push_back({"display_mode", "Display", "Display mode",
+-                             "Windowed (default): resizable desktop window. Borderless fullscreen: fills your monitor "
+-                             "at desktop resolution for instant Alt-Tab. Exclusive fullscreen: switches the monitor to "
+-                             "the Fullscreen resolution below. Press F11 or Alt+Enter anytime to toggle fullscreen.",
++                             "Windowed, borderless, or exclusive full screen (at the resolution below). F11 or Alt+Enter switches at any time.",
+                              0, {"Windowed", "Borderless fullscreen", "Exclusive fullscreen"}});
+     game.features.push_back({"fullscreen_res", "Display", "Fullscreen resolution",
+-                             "Display resolution used only in Exclusive fullscreen mode. Desktop uses your monitor's "
+-                             "current resolution; additional modes reported by your display are listed automatically.",
++                             "For exclusive full screen only. Desktop: the resolution your screen has now.",
+                              0, {"Desktop", "1920x1080", "2560x1440", "3840x2160"}});
+     // (display_shader: Port::ShaderPreset, shading.h; the presets are in shaders/ beside the program, kShaderPresets,
+     // made with librashader by tools/librashader.sh)
+     game.features.push_back({"display_shader", "Display", "Shader",
+-                             "The picture drawn through one of RetroArch's shaders, at the Saturn's own resolution. CRT: a "
+-                             "curved television. CRT Lottes and CRT Guest: flat screens, sharp and bright. CRT Royale: the "
+-                             "closest to a real screen's glass and the slowest. CRT Light: lines and a faint mask, for a slow "
+-                             "computer. Scanlines: the lines alone, light, strong, as an OSSC draws them, or dark. xBRZ and "
+-                             "ScaleFX: the pixels' edges made smooth lines and curves. Your own: the first .slangp preset in "
+-                             "the shaders folder beside the game's settings. The picture's shape stays as set.",
++                             "Draws the picture as an old screen showed it, or smoothed. CRT Royale is the slowest. Your own: a .slangp file in the shaders folder.",
+                              0, {"Off", "CRT", "CRT Lottes", "CRT Royale", "CRT Guest", "CRT Light", "Scanlines, light",
+                                  "Scanlines, strong", "Scanlines, OSSC", "Scanlines, dark", "xBRZ", "ScaleFX", "Your own"}});
+     // (custom_soundtrack: soundtrack.h; for a game whose sources name its music)
+     if (!game.songs.empty()) {
+-        game.features.push_back({"custom_soundtrack", "Sound", "Custom soundtrack",
+-                                 "Your own music in place of the disc's: files named after the songs (the songs.txt in the "
+-                                 "folder lists them) in the folder chosen on the launcher's game page, or tracks of another "
+-                                 "disc named in its soundtrack.ini. The game's volume and fades apply to it.",
++        game.features.push_back({"custom_soundtrack", "Audio", "Custom soundtrack",
++                                 "Your own music in place of the disc's, from the soundtrack folder (its songs.txt lists the names to give the files).",
+                                  satrecomp::kFeatureEnhanced});
+     }
+     game.features.push_back({"window_size", "Display", "Window size",
+-                             "How large the window opens, in times 240 lines (it can be made any size by dragging its "
+-                             "edges; full screen is on the launcher's first page and F11).",
++                             "How large the window opens, in times 240 lines. It can be made any size by dragging its edges.",
+                              0, {"3x", "2x", "4x", "5x", "6x"}});
+     game.features.push_back({"frame_rate", "Display", "Frame rate",
+-                             "Off: original 60 Hz presentation with lowest latency (default). 60: 60 fps paced. "
+-                             "90, 120, Match display: draw interpolated in-between frames above the 60 Hz logic tick "
+-                             "rate (game logic speed never changes). Interpolation costs one tick of latency. 120 is "
+-                             "an exact 2x of 60; 90 is 1.5x (uneven fractions paced by timestamp; variable-refresh "
+-                             "display recommended).",
++                             "Above 60, frames are drawn in between for smoother motion, one tick later. The game's own speed never changes.",
+                              0, {"Off", "60", "90", "120", "Match display"}});
+     game.features.push_back({"vsync", "Display", "VSync",
+-                             "Off: present frames by timestamp without fixed-refresh blocking (supports variable-refresh "
+-                             "/ VRR displays). On: synchronize presentation to the display vertical blank.",
++                             "On: waits for the screen, against tearing. Off: shown at once, best for variable refresh screens.",
+                              0, {"Off", "On"}});
+     game.features.push_back({"pause_on_disconnect", "Controls", "Pause on disconnect",
+-                             "When On, automatically opens the pause menu if an active Player 1 or Player 2 controller "
+-                             "disconnects mid-game. Off (default): gameplay continues without pausing.",
++                             "On: opens this menu when a controller in use is disconnected.",
+                              0, {"Off", "On"}});
++    game.features.push_back({"pause_menu", "Gameplay", "Pause menu",
++                             "Full: pausing the game opens this menu. Original: the game's own pause alone (Esc, or Select on a gamepad, opens this menu).",
++                             0, {"Full", "Original"}});
++    game.features.push_back({"voices", "Audio", "Voices",
++                             "Japanese needs a Japanese disc installed (Settings, Game data). Heard after Reset game, or the next start.",
++                             0, {"English", "Japanese"}});
+     static const std::initializer_list<const char *> kVolumeChoices = {
+         "100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "0%"};
+     game.features.push_back({"audio_master_volume", "Audio", "Master volume",
+@@ -297,9 +253,20 @@ bool Port::OpenDiscFiles() {
+     if (std::strcmp(GAME_DISC_PRODUCT, "MK-81019") == 0) {
+         if (!IsDiscCacheValid(opt.settingsPath, opt.discPath)) {
+             const std::filesystem::path extractRoot =
+-                opt.settingsPath.empty() ? (DefaultUserDataDir() / "disc")
++                opt.settingsPath.empty() ? (port::UserDataDir() / "disc")
+                                          : (std::filesystem::path(opt.settingsPath).parent_path() / "disc");
+-            const DiscVerifyResult verify = PrepareAstalDisc(opt.discPath, extractRoot);
++            DiscVerifyResult verify = PrepareAstalDisc(opt.discPath, extractRoot);
++            if (!verify.ok) {
++                // (not the standard image: good all the same if every file on it is)
++                DiscFiles disc;
++                std::string problem;
++                if (disc.Open(opt.discPath) && ReleaseOf(disc) == DiscRelease::Usa && AllFilesMatch(disc, TerminalUi(true), problem)) {
++                    fprintf(stderr, "Not the standard disc image, but every file on it is as it should be\n");
++                    verify = {};
++                    verify.ok = true;
++                    verify.pressing = "files";
++                }
++            }
+             if (!verify.ok) {
+                 fprintf(stderr, "Disc verification failed: %s\n", verify.reason.c_str());
+                 return false;
+@@ -307,7 +274,7 @@ bool Port::OpenDiscFiles() {
+             if (!verify.resolvedCuePath.empty()) {
+                 opt.discPath = verify.resolvedCuePath;
+             }
+-            if (!opt.settingsPath.empty() && !opt.headless) {
++            if (!opt.settingsPath.empty() && !opt.headless && verify.pressing != "files") {
+                 SaveVerifiedDiscToSettings(opt.settingsPath, opt.discPath, verify);
+             }
+         }
+@@ -316,6 +283,13 @@ bool Port::OpenDiscFiles() {
+         fprintf(stderr, "Cannot read '%s' as a Saturn disc image\n", opt.discPath.c_str());
+         return false;
+     }
++    // The Japanese voices, where they are installed: always there for a state that was saved with them, and what the
++    // disc's directory names while they are chosen
++    if (!opt.settingsPath.empty()) {
++        const std::filesystem::path data = std::filesystem::path(opt.settingsPath).parent_path();
++        haveVoices = VoicesInstalled(data) && discFiles.AddReplacements(VoicesDir(data)) > 0;
++    }
++    discFiles.UseReplacements(haveVoices && satrecomp::FeatureOn("voices"));
+     haveExtraDisc = !opt.extraDiscPath.empty() && extraDiscFiles.Open(opt.extraDiscPath);
+     if (!opt.extraDiscPath.empty() && !haveExtraDisc) {
+         fprintf(stderr, "Cannot read '%s' as a Saturn disc image (the second disc); going on without it\n", opt.extraDiscPath.c_str());
+@@ -419,11 +393,11 @@ bool Port::Init() {
+     sat.SMPC.LoadPersistentData(smpc);
+ 
+     if (opt.settingsPath.empty() && !opt.headless) {
+-        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++        opt.settingsPath = (port::UserDataDir() / "settings.ini").string();
+     }
+     if (opt.backupPath.empty()) {
+         if (!opt.headless) {
+-            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
++            opt.backupPath = (std::filesystem::path(opt.settingsPath).parent_path() / "backup.bin").string();
+         } else {
+             // Headless runs without --backup get a fresh temporary image thrown away at exit.
+             opt.backupPath = (std::filesystem::temp_directory_path() /
+@@ -640,7 +614,7 @@ bool Port::Init() {
+     satrecomp::RegisterGame(); // (the game's own sources: lifted routines, features, widescreen layout)
+     RegisterPortFeatures();
+     if (opt.settingsPath.empty() && !opt.headless) {
+-        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++        opt.settingsPath = (port::UserDataDir() / "settings.ini").string();
+     }
+     if (!opt.settingsPath.empty()) {
+         std::error_code ec;
+@@ -691,11 +665,11 @@ bool Port::Init() {
+     satrecomp::hle::Install(sat, std::move(image));
+ 
+     if (opt.settingsPath.empty() && !opt.headless) {
+-        opt.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++        opt.settingsPath = (port::UserDataDir() / "settings.ini").string();
+     }
+     if (opt.backupPath.empty()) {
+         if (!opt.headless) {
+-            opt.backupPath = (DefaultUserDataDir() / "backup.bin").string();
++            opt.backupPath = (std::filesystem::path(opt.settingsPath).parent_path() / "backup.bin").string();
+         } else {
+             // Headless runs without --backup get a fresh temporary image thrown away at exit.
+             opt.backupPath = (std::filesystem::temp_directory_path() /
+@@ -1080,6 +1054,19 @@ void Port::RunFrame() {
+     if (satrecomp::TheGame().frame) {
+         satrecomp::TheGame().frame();
+     }
++    switch (satrecomp::TakeHostRequest()) {
++    case satrecomp::HostRequest::Quit: quit = true; break;
++    case satrecomp::HostRequest::Continue: {
++        std::string error;
++        if (LoadState(QuickSavePath(), error)) {
++            loaded = true;
++        } else {
++            note = error;
++        }
++        break;
++    }
++    default: break;
++    }
+     UpdateHud();
+ #ifdef SATRECOMP_OWN_MACHINE
+     // (debugging aid, SATRECOMP_RAM_TRACE=path:from:every: high work RAM appended to a file every so many frames)
+@@ -1142,10 +1129,47 @@ bool Port::RenderInterpolatedFrame(float alpha) {
+     return videoRenderer->RenderInterpolated(alpha, disallow);
+ }
+ 
++void Port::LeavePause() {
++    if (satrecomp::TheGame().paused && satrecomp::TheGame().paused()) {
++        presses.insert(presses.end(), {{0, 2}, {kPadStart, 3}, {0, 3}});
++    }
++}
++
++void Port::ReturnToTitle() {
++    LeavePause();
++    presses.insert(presses.end(), {{0, 2}, {kPadA | kPadB | kPadC, 3}, {kPadA | kPadB | kPadC | kPadStart, 4}, {0, 4}});
++}
++
+ void Port::MenuAct(Menu::Action action) {
+     if (action == Menu::Action::None) {
+         return;
+     }
++    if (action == Menu::Action::QuickSave) {
++        std::string error;
++        const bool ok = QuickSave(error);
++        menu.Refresh();
++        menu.Note(ok ? "Saved. Continue on the title screen goes back to here." : error);
++        return;
++    }
++    if (action == Menu::Action::ReturnToTitle) {
++        menu.Close();
++        ReturnToTitle();
++        return;
++    }
++    if (action == Menu::Action::DiscInstaller || action == Menu::Action::DeleteData) {
++        after = action == Menu::Action::DeleteData ? After::Delete : After::Install;
++        quit = true;
++        menu.Close();
++        return;
++    }
++    if (action == Menu::Action::ShowData) {
++        const std::string folder = std::filesystem::absolute(std::filesystem::path(opt.backupPath).parent_path()).string();
++        if (openFolder) {
++            openFolder(folder);
++        }
++        menu.Note("Opened " + folder);
++        return;
++    }
+     if (action == Menu::Action::Quit) {
+         quit = true;
+         menu.Close();
+@@ -1169,9 +1193,10 @@ void Port::MenuAct(Menu::Action action) {
+         return;
+     }
+     std::string error;
+-    const std::string path = StatePath(menu.Slot());
++    const std::string path = action == Menu::Action::QuickLoad ? QuickSavePath() : StatePath(menu.Slot());
+     const bool ok = action == Menu::Action::Save             ? SaveState(path, error)
+                     : action == Menu::Action::Load           ? LoadState(path, error)
++                    : action == Menu::Action::QuickLoad      ? LoadState(path, error)
+                     : action == Menu::Action::SetResetPoint  ? SetResetPoint(error)
+                     : action == Menu::Action::GoToResetPoint ? GoToResetPoint(error)
+                                                              : ResetGame(error);
+@@ -1225,9 +1250,30 @@ std::string Port::StatePath(int slot) const {
+     return (std::filesystem::path(opt.backupPath).parent_path() / ("state" + std::to_string(slot) + ".bin")).string();
+ }
+ 
++std::string Port::QuickSavePath() const {
++    return (std::filesystem::path(opt.backupPath).parent_path() / "quicksave.bin").string();
++}
++
++// (written beside the last one, which is only replaced by a whole new one)
++bool Port::QuickSave(std::string &error) {
++    const std::string path = QuickSavePath(), fresh = path + ".new";
++    std::error_code ec;
++    if (!SaveState(fresh, error)) {
++        std::filesystem::remove(fresh, ec);
++        return false;
++    }
++    std::filesystem::rename(fresh, path, ec);
++    if (ec) {
++        error = "The quick save could not be written.";
++        return false;
++    }
++    satrecomp::TheHost().quickSave = true;
++    return true;
++}
++
+ #ifdef SATRECOMP_OWN_MACHINE
+ namespace {
+-    constexpr uint32_t kStateMagic = 0x53525354, kStateVersion = 9; // (9: the CD music's place for a custom soundtrack)
++    constexpr uint32_t kStateMagic = 0x53525354, kStateVersion = 10; // (10: Astal's health and title menu; 9: the CD music's place for a custom soundtrack)
+ 
+     // Everything a later moment depends on, in one order for writing and reading
+     void StateOf(Port &port, satrecomp::Archive &ar) {
+@@ -1331,6 +1377,7 @@ bool Port::ResetGame(std::string &error) {
+         error = "The game cannot be reset yet.";
+         return false;
+     }
++    discFiles.UseReplacements(haveVoices && satrecomp::FeatureOn("voices"));
+     return LoadStateData(powerOn, error);
+ }
+ bool Port::GoToResetPoint(std::string &error) {
+@@ -1346,6 +1393,7 @@ bool Port::SaveState(const std::string &path, std::string &error) {
+     SaveStateData(data);
+     std::ofstream file(path, std::ios::binary);
+     file.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
++    file.close();
+     if (!file) {
+         error = "The state could not be written.";
+         return false;
+@@ -1679,8 +1727,11 @@ int main(int argc, char **argv) {
+ #ifdef __ANDROID__
+     port::StartOnAndroid();
+ #endif
+-    port::Port p;
++    auto running = std::make_unique<port::Port>();
++    port::Port &p = *running;
+     auto &o = p.opt;
++    std::string installFrom;
++    bool yes = false, portable = false, deleteInstall = false;
+     for (int i = 1; i < argc; i++) {
+         std::string a = argv[i];
+         auto next = [&]() -> std::string {
+@@ -1696,6 +1747,14 @@ int main(int argc, char **argv) {
+             const port::DiscVerifyResult verify = port::VerifyAstalDisc(next());
+             fprintf(verify.ok ? stdout : stderr, "%s: %s\n", verify.ok ? "OK" : "ERROR", verify.reason.c_str());
+             return verify.ok ? 0 : 1;
++        } else if (a == "--install") {
++            installFrom = next();
++        } else if (a == "--delete-install") {
++            deleteInstall = true;
++        } else if (a == "--portable") {
++            portable = true;
++        } else if (a == "--yes") {
++            yes = true;
+         } else if (a == "--disc") {
+             o.discPath = next();
+         } else if (a == "--extra-disc") {
+@@ -1796,17 +1855,40 @@ int main(int argc, char **argv) {
+             return 2;
+         }
+     }
++    if (portable && !port::CanWriteTo(port::PortableDataDir())) {
++        fprintf(stderr, "Nothing can be written to %s\n", port::PortableDataDir().string().c_str());
++        return 1;
++    }
++    const bool ownSettings = !o.settingsPath.empty();
++    const std::filesystem::path dataDir = ownSettings ? std::filesystem::path(o.settingsPath).parent_path() : port::UserDataDir();
++    if (deleteInstall) {
++        std::string error;
++        const int removed = port::DeleteInstall(dataDir, error);
++        printf("%s\n", error.empty() ? ("Deleted " + std::to_string(removed) + " files from " + dataDir.string()).c_str() : error.c_str());
++        return error.empty() ? 0 : 1;
++    }
++    if (!installFrom.empty()) {
++        const port::InstallResult result = port::InstallDisc(installFrom, dataDir, port::TerminalUi(yes));
++        printf("%s\n", result.message.c_str());
++        return result.kind == port::InstallResult::Game || result.kind == port::InstallResult::Voices ? 0 : 1;
++    }
+     if (o.discPath.empty()) {
+-        if (o.headless) {
++        if (o.headless && !ownSettings) {
+             Usage(argv[0]);
+             return 2;
+         }
+-        if (o.settingsPath.empty()) {
+-            o.settingsPath = (DefaultUserDataDir() / "settings.ini").string();
++        if (!ownSettings) {
++            o.settingsPath = (dataDir / "settings.ini").string();
+         }
+-        if (!port::LoadVerifiedDiscFromSettings(o.settingsPath, o.discPath)) {
+-            if (!port::RunFirstRunDiscPicker(o.settingsPath, o.discPath)) {
+-                return 0;
++        if (!port::FindInstalledDisc(dataDir, o.settingsPath, o.discPath)) {
++            if (o.headless || !port::RunSetup(true)) {
++                return o.headless ? 1 : 0;
++            }
++            // (it may be the portable folder from now on)
++            const std::filesystem::path chosenDir = port::UserDataDir();
++            o.settingsPath = (chosenDir / "settings.ini").string();
++            if (!port::FindInstalledDisc(chosenDir, o.settingsPath, o.discPath)) {
++                return 1;
+             }
+         }
+     }
+@@ -1823,5 +1905,20 @@ int main(int argc, char **argv) {
+         rc = port::RunWindowed(p);
+     }
+     p.Shutdown();
++    if (p.after != port::Port::After::Nothing) {
++        // (with the game's files closed: they are about to be replaced or deleted)
++        const bool install = p.after == port::Port::After::Install;
++        std::vector<std::string> again;
++        if (o.mute) {
++            again.push_back("--mute");
++        }
++        running.reset();
++        if (install) {
++            port::RunSetup(false);
++        } else {
++            port::AskDeleteInstall();
++        }
++        port::StartAgain(again);
++    }
+     return rc;
+ }
+diff --git a/port/menu.cpp b/port/menu.cpp
+index 106128b..4b911c0 100644
+--- a/port/menu.cpp
++++ b/port/menu.cpp
+@@ -14,7 +14,7 @@ namespace port {
+ 
+ namespace {
+     // The first page's own rows
+-    enum { kSetResetPoint = 1, kGoToResetPoint, kResetGame };
++    enum { kQuickSave = 1, kQuickLoad, kReturnToTitle, kResetGame };
+ 
+     // The speeds, in hundredths
+     const int kSpeeds[] = {100, 50, 25};
+@@ -34,60 +34,70 @@ void Menu::Refresh() {
+ void Menu::Open(bool withStates) {
+     m_withStates = withStates;
+     Configure(withStates);
++    m_menu.Home(); // (never on the row that was last pressed: it may be the one that leaves the game)
+     m_menu.Open();
+ }
+ 
+ void Menu::Configure(bool withStates) {
+     m_configured = true;
+-    m_exportCmdCount = 0;
+-    m_resetControlsCmdId = -1;
+-    m_discInstallerCmdId = -1;
+-    m_rebindCommands.clear();
++    m_commands.clear();
++    const satrecomp::Game &game = satrecomp::TheGame();
++    // (off while a game is under way: what makes it harder or easier is chosen before it starts)
++    const bool difficulty = !game.mayChangeDifficulty || game.mayChangeDifficulty();
+     recomp::MenuConfig config;
+-    // Groups with a line between them: the game's pages that head the menu (its Alternative modes), the save
+-    // states, what the game offers, and leaving
+-    std::vector<recomp::MenuRow> top;
+-    for (const satrecomp::Page &page : satrecomp::TheGame().pages) {
++    const auto command = [&](Action action, const char *page, const std::string &title, const std::string &description, RebindTarget target = {}) {
++        m_commands.push_back({action, target});
++        config.commands.push_back({page, title, description});
++    };
++
++    // The first page: going on and keeping the game, then everything there is to set, then leaving
++    config.groups.push_back({{recomp::MenuRow::Resume}});
++    if (withStates) {
++        config.groups.back().push_back({recomp::MenuRow::Action, kQuickSave, "Quick save",
++                                        "Keeps the game exactly as it is now. Continue on the title screen goes back to it."});
++        if (satrecomp::TheHost().quickSave) {
++            config.groups.back().push_back({recomp::MenuRow::Action, kQuickLoad, "Load quick save", "Goes back to the quick save."});
++        }
++    }
++    config.groups.push_back({{recomp::MenuRow::Page, 0, "Settings"}});
++    config.pages.push_back({"Settings", "", difficulty ? "Everything there is to set."
++                                                       : "Everything there is to set, but for the difficulty: that is on the title screen.", false});
++    for (const satrecomp::Page &page : game.pages) {
+         // (pages that are ways of running the game: their rows do not count features that are on)
+         config.pages.push_back({page.name, page.parent, page.description, false});
+         if (!*page.parent) {
+-            top.push_back({recomp::MenuRow::Page, 0, page.name});
++            config.groups.back().push_back({recomp::MenuRow::Page, 0, page.name});
+         }
+     }
+-    if (!top.empty()) {
+-        config.groups.push_back(std::move(top));
++    config.pages.push_back({"Display", "Settings", "Window, scaling, widescreen, frame rate and shaders."});
++    config.pages.push_back({"Audio", "Settings", "Volumes and voices.", true, {recomp::MenuRow::Mute}});
++    config.pages.push_back({"Controls", "Settings", "Every button and key, for both players.", false});
++    config.pages.push_back({"Gameplay", "Settings", "Menus and input latency."});
++    if (difficulty) {
++        config.pages.push_back({"Difficulty", "Settings", "Easy mode, the Japanese release's balance, lives. On the title screen only."});
+     }
++    config.pages.push_back({"Extras", "Settings", "What the disc has but the game does not show."});
+     if (withStates) {
+-        config.groups.push_back({{recomp::MenuRow::Save}, {recomp::MenuRow::Load}, {recomp::MenuRow::Slot}});
++        config.groups.back().push_back({recomp::MenuRow::Page, 0, "Save states"});
++        config.pages.push_back({"Save states", "", "Nine slots to keep the game in (F5 saves, F9 loads).", false,
++                                {recomp::MenuRow::Save, recomp::MenuRow::Load, recomp::MenuRow::Slot}});
++        config.groups.back().push_back({recomp::MenuRow::Page, 0, "Practice"});
++        config.pages.push_back({"Practice", "", "Slower speeds, and a point to go back to again and again.", false, {recomp::MenuRow::Speed}});
++        command(Action::SetResetPoint, "Practice", "Set reset point", "Keeps the game as it is now as the point to practise from (F2).");
++        command(Action::GoToResetPoint, "Practice", "Go to reset point", "Goes back to the reset point (F3, or the right stick's click).");
+     }
+-    config.groups.push_back({{recomp::MenuRow::Pages}, {recomp::MenuRow::Speed}, {recomp::MenuRow::Mute}});
+-    if (withStates) {
+-        config.groups.back().push_back({recomp::MenuRow::Action, kSetResetPoint, "Set reset point",
+-                                        "Keeps the game as it is now as the point to practise from (F2)."});
+-        config.groups.back().push_back({recomp::MenuRow::Action, kGoToResetPoint, "Go to reset point",
+-                                        "Goes back to the reset point (F3, or the right stick's click)."});
+-    }
+-    if (satrecomp::TheGame().exportPictures) {
+-        // A Pictures page under Game (the page of the game's own options; on the first page for a game without one),
+-        // with its two commands (Press: the first exports, the second shows the folder)
+-        const bool gamePage = std::any_of(satrecomp::TheGame().features.begin(), satrecomp::TheGame().features.end(),
+-                                          [](const satrecomp::Feature &f) { return std::string(f.category) == "Game"; });
++    if (game.exportPictures) {
+         const std::string folder = PicturesFolder();
+-        config.pages.push_back({"Pictures", gamePage ? "Game" : "",
+-                                "Export the game's pictures as PNG files, and show the folder they go to.", false});
+-        config.commands.push_back({"Pictures", "Export pictures",
+-                                   "Writes the game's pictures (its gallery and the like) as PNG files to " + folder +
+-                                       " (the pictures folder in your files: the launcher's Game page, YOUR FILES, Show). "
+-                                       "Files already there are written over."});
+-        config.commands.push_back({"Pictures", "Show pictures folder",
+-                                   "Opens " + folder + " (where Export pictures writes) in your file manager."});
+-        m_exportCmdCount = 2;
++        config.pages.push_back({"Pictures", "Settings", "Export the game's pictures as PNG files, and show the folder they go to.", false});
++        command(Action::ExportPictures, "Pictures", "Export pictures", "Writes the game's pictures as PNG files to " + folder + ".");
++        command(Action::ShowPictures, "Pictures", "Show pictures folder", "Opens " + folder + " in your file manager.");
+     }
+     // Controls rebinding pages (Milestone 7): P1/P2 Gamepad (with DS4/DualSense/Xbox glyphs) and Keyboard,
+     // saved per device type in settings.ini.
+     if (m_bindings) {
+-        config.pages.push_back({"Controls", "", "Controller options, device glyphs, and full pad/keyboard rebinding.", false});
+         const char *const kSubPages[4] = {"P1 Gamepad", "P1 Keyboard", "P2 Gamepad", "P2 Keyboard"};
++        command(Action::ResetControls, "Controls", "Reset controls to defaults",
++                "Restore Astal's action-based default gamepad and keyboard mappings for both players.");
+         for (int s = 0; s < 4; s++) {
+             const int player = s / 2;
+             const bool isPad = (s % 2) == 0;
+@@ -101,39 +111,45 @@ void Menu::Configure(bool withStates) {
+             for (int a = 0; a < table.count; a++) {
+                 const std::string cur = isPad ? PadInputGlyph(m_bindings->pad[player][a], m_padType[player])
+                                               : recomp::KeyText(m_bindings->key[player][a]);
+-                const std::string title = std::string(table.actions[a].title) + ": " + cur;
+-                const std::string rowDesc = isPad
+-                                                ? ("Press Confirm then press any " + std::string(PadDeviceDisplayName(m_padType[player])) +
+-                                                   " button or trigger to bind " + table.actions[a].title + " (Esc cancels).")
+-                                                : ("Press Confirm then press any keyboard key to bind " +
+-                                                   std::string(table.actions[a].title) + " (Esc cancels).");
+-                m_rebindCommands.push_back({player, isPad, a});
+-                config.commands.push_back({kSubPages[s], title, rowDesc});
++                command(Action::Rebind, kSubPages[s], std::string(table.actions[a].title) + ": " + cur,
++                        isPad ? ("Press Confirm then press any " + std::string(PadDeviceDisplayName(m_padType[player])) +
++                                 " button or trigger to bind " + table.actions[a].title + " (Esc cancels).")
++                              : ("Press Confirm then press any keyboard key to bind " + std::string(table.actions[a].title) + " (Esc cancels)."),
++                        {player, isPad, a});
+             }
+         }
+-        m_resetControlsCmdId = static_cast<int>(config.commands.size());
+-        config.commands.push_back({"Controls", "Reset controls to defaults",
+-                                   "Restore Astal's action-based default gamepad and keyboard mappings for both players."});
+     }
+-    // Disc installer option available in Settings on all platforms (Linux, Windows, macOS).
+-    config.pages.push_back({"Disc", "", "Verify, extract, or change your Astal (USA) (1S, 2S, or 3S) disc image.", false});
+-    m_discInstallerCmdId = static_cast<int>(config.commands.size());
+-    config.commands.push_back({"Disc", "Run disc installer...",
+-                               "Choose an Astal (USA) (1S, 2S, or 3S) .cue or .zip disc image. Verifies both tracks "
+-                               "by SHA-256, extracts .zip archives, and saves the verified path to settings.ini."});
++    config.pages.push_back({"Game data", "Settings", "Your disc and the Japanese voices: install, look at, or delete them.", false});
++    command(Action::DiscInstaller, "Game data", "Install a disc...",
++            "Installs an image of your disc: Astal (USA), or a Japanese disc for its voices (.cue, .chd, .mds, .iso, .bin, .img or .zip). "
++            "The game is closed for it: save first.");
++    command(Action::ShowData, "Game data", "Show data folder", "Opens the folder with the installed disc, your settings and saves.");
++    command(Action::DeleteData, "Game data", "Delete installed data...",
++            "Takes the installed disc and voices out, to install them anew or to make room. Settings and saves stay. It asks first.");
++
+     config.groups.push_back({});
+     if (withStates) {
++        if (game.paused) {
++            config.groups.back().push_back({recomp::MenuRow::Action, kReturnToTitle, "Return to title",
++                                            "Leaves this game for the title screen (as A, B, C and Start together do)."});
++        }
+         config.groups.back().push_back({recomp::MenuRow::Action, kResetGame, "Reset game",
+                                         "Starts the game again, as when it was switched on. Your saves are kept."});
+     }
+     config.groups.back().push_back({recomp::MenuRow::Quit});
+-    config.groups.back().push_back({recomp::MenuRow::Resume});
+-    for (const satrecomp::Feature &feature : satrecomp::TheGame().features) {
++
++    std::vector<size_t> shown; // (the features in the menu, by their places in the game's list)
++    for (size_t i = 0; i < game.features.size(); i++) {
++        const satrecomp::Feature &feature = game.features[i];
++        if (!difficulty && std::string(feature.category) == "Difficulty") {
++            continue;
++        }
++        shown.push_back(i);
+         config.features.push_back({feature.category, feature.title, feature.description, {feature.choices.begin(), feature.choices.end()}});
+     }
+     // (what the player chose: a training aid shows as chosen outside a training session too, where it does nothing)
+-    config.value = [](size_t feature) { return satrecomp::FeatureSetting(satrecomp::TheGame().features[feature].name); };
+-    config.setValue = [](size_t feature, int value) { satrecomp::SetFeatureValue(satrecomp::TheGame().features[feature].name, value); };
++    config.value = [shown](size_t feature) { return satrecomp::FeatureSetting(satrecomp::TheGame().features[shown[feature]].name); };
++    config.setValue = [shown](size_t feature, int value) { satrecomp::SetFeatureValue(satrecomp::TheGame().features[shown[feature]].name, value); };
+     config.speeds.assign(std::begin(kSpeedNames), std::end(kSpeedNames));
+     config.speedDescription = "Left/Right: how fast the game runs (- and = keys). F4 stops it and F8 goes on a frame at a time.";
+     config.muted = [this] { return muted; };
+@@ -179,26 +195,16 @@ Menu::Action Menu::Press(unsigned buttons) {
+     case recomp::Menu::Chosen::Save: return Action::Save;
+     case recomp::Menu::Chosen::Load: return Action::Load;
+     case recomp::Menu::Chosen::Quit: return Action::Quit;
+-    case recomp::Menu::Chosen::Command:
+-        if (chosen.id < m_exportCmdCount) {
+-            return chosen.id == 0 ? Action::ExportPictures : Action::ShowPictures;
+-        }
+-        if (chosen.id == m_resetControlsCmdId) {
+-            return Action::ResetControls;
+-        }
+-        if (chosen.id == m_discInstallerCmdId) {
+-            return Action::DiscInstaller;
+-        }
+-        if (chosen.id >= m_exportCmdCount &&
+-            static_cast<size_t>(chosen.id - m_exportCmdCount) < m_rebindCommands.size()) {
+-            m_rebindTarget = m_rebindCommands[static_cast<size_t>(chosen.id - m_exportCmdCount)];
+-            return Action::Rebind;
+-        }
+-        return Action::None;
++    case recomp::Menu::Chosen::Command: {
++        const Command &command = m_commands[static_cast<size_t>(chosen.id)];
++        m_rebindTarget = command.target;
++        return command.action;
++    }
+     case recomp::Menu::Chosen::Action:
+         switch (chosen.id) {
+-        case kSetResetPoint: return Action::SetResetPoint;
+-        case kGoToResetPoint: return Action::GoToResetPoint;
++        case kQuickSave: return Action::QuickSave;
++        case kQuickLoad: return Action::QuickLoad;
++        case kReturnToTitle: return Action::ReturnToTitle;
+         default: return Action::ResetGame;
+         }
+     default: return Action::None;
+diff --git a/port/menu.h b/port/menu.h
+index 1e089b4..f9152af 100644
+--- a/port/menu.h
++++ b/port/menu.h
+@@ -15,12 +15,16 @@
+ 
+ #include <cstdint>
+ #include <string>
++#include <vector>
+ 
+ namespace port {
+ 
+ class Menu {
+ public:
+-    enum class Action { None, Save, Load, SetResetPoint, GoToResetPoint, ResetGame, ExportPictures, ShowPictures, Rebind, ResetControls, DiscInstaller, Quit };
++    enum class Action {
++        None, Save, Load, QuickSave, QuickLoad, SetResetPoint, GoToResetPoint, ReturnToTitle, ResetGame, ExportPictures, ShowPictures, Rebind,
++        ResetControls, DiscInstaller, ShowData, DeleteData, Quit
++    };
+ 
+     struct RebindTarget {
+         int player = 0;
+@@ -81,10 +85,12 @@ private:
+     bool m_withStates = true;
+     const Bindings *m_bindings = nullptr;
+     PadDeviceType m_padType[2] = {PadDeviceType::Generic, PadDeviceType::Generic};
+-    int m_exportCmdCount = 0;
+-    int m_resetControlsCmdId = -1;
+-    int m_discInstallerCmdId = -1;
+-    std::vector<RebindTarget> m_rebindCommands;
++    // What each of the menu's commands is, in their order (and, for Rebind, of what)
++    struct Command {
++        Action action;
++        RebindTarget target{};
++    };
++    std::vector<Command> m_commands;
+     RebindTarget m_rebindTarget{};
+ };
+ 
+diff --git a/port/port.h b/port/port.h
+index fa31513..5813406 100644
+--- a/port/port.h
++++ b/port/port.h
+@@ -127,6 +127,7 @@ struct Port {
+     DiscFiles discFiles;
+     DiscFiles extraDiscFiles; // (--extra-disc: open when one was given and could be read)
+     bool haveExtraDisc = false;
++    bool haveVoices = false; // (the Japanese voices are installed)
+     Soundtrack soundtrack; // (a custom soundtrack: soundtrack.h)
+     void OpenSoundtrack();
+     bool OpenDiscFiles();
+@@ -143,6 +144,19 @@ struct Port {
+     // draw the menu over.
+     Menu menu;
+     void MenuAct(Menu::Action action);
++    // Buttons to press for the player, one after another, each for so many frames (to leave the game's own pause, or for
++    // its title screen): they go before the player's own
++    struct Press {
++        uint16_t buttons;
++        int frames;
++    };
++    std::vector<Press> presses;
++    void LeavePause();
++    void ReturnToTitle();
++    // What is to be done once the game is closed: its files are in use until then
++    enum class After { Nothing, Install, Delete } after = After::Nothing;
++    bool loaded = false; // a state was just loaded: what is held now is no press to it (the frontend takes it)
++    std::string note; // something to tell the player over the picture (the frontend takes it)
+     bool quit = false; // the player chose the menu's "Quit game": the run stops
+     bool MenuPicture(std::vector<uint32_t> &pixels, uint32_t &width, uint32_t &height);
+     std::string menuTest; // tests: "FRAME:KEYS[:shot.png]": open the menu at that frame and press (u d l r a s)
+@@ -185,6 +199,9 @@ struct Port {
+     bool LoadState(const std::string &path, std::string &error);
+     // Where slot n's state is kept (beside the save memory)
+     std::string StatePath(int slot) const;
++    // The quick save's, a state apart from the slots
++    std::string QuickSavePath() const;
++    bool QuickSave(std::string &error);
+     // The Display page's Shader: the preset to draw through (a .slangp file), or "" for none (port/shading.h)
+     std::string ShaderPreset() const;
+     uint64_t StateHash();
+@@ -196,12 +213,6 @@ void VideoStatsReport();
+ 
+ // Windowed frontend (SDL3). Returns the process exit code.
+ int RunWindowed(Port &port);
+-// First-run SDL3 disc picker: asks for Astal (USA) (3S) .cue, verifies both track SHA-256 hashes,
+-// saves verified path to settingsPath, and returns true on success.
+-bool RunDiscPickerDialog(SDL_Window *win, const std::string &settingsPath,
+-                         std::string &outDiscPath, std::string &outPressing, bool isFirstRun);
+-bool RunFirstRunDiscPicker(const std::string &settingsPath, std::string &outDiscPath);
+-
+ #ifdef __ANDROID__
+ // Android (port/android.cpp): the game's folder and log, which its activity says, before anything else
+ void StartOnAndroid();
+diff --git a/port/setup.cpp b/port/setup.cpp
+new file mode 100644
+index 0000000..171e4bb
+--- /dev/null
++++ b/port/setup.cpp
+@@ -0,0 +1,285 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#include "setup.h"
++
++#include <SDL3/SDL.h>
++
++#include <algorithm>
++#include <cstdlib>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <sstream>
++
++namespace port {
++
++namespace fs = std::filesystem;
++
++namespace {
++
++std::optional<std::string> TestAnswer() {
++    static std::optional<std::vector<std::string>> answers;
++    static size_t next = 0;
++    if (!answers) {
++        answers.emplace();
++        if (const char *given = std::getenv("SATRECOMP_SETUP_ANSWERS")) {
++            std::stringstream list(given);
++            std::string answer;
++            while (std::getline(list, answer, '|')) {
++                answers->push_back(answer);
++            }
++        }
++    }
++    if (!std::getenv("SATRECOMP_SETUP_ANSWERS")) {
++        return std::nullopt;
++    }
++    return next < answers->size() ? (*answers)[next++] : std::string();
++}
++
++int Ask(const std::string &title, const std::string &text, const std::vector<std::string> &answers) {
++    const int last = static_cast<int>(answers.size()) - 1;
++    if (const auto test = TestAnswer()) {
++        fprintf(stderr, "setup: ask \"%s\": %s\n", title.c_str(), test->c_str());
++        return test->empty() ? last : std::clamp(atoi(test->c_str()), 0, last);
++    }
++    std::vector<SDL_MessageBoxButtonData> buttons;
++    for (int i = 0; i <= last; i++) {
++        const SDL_MessageBoxButtonFlags flags =
++            i == 0 ? SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT : i == last ? SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT : 0;
++        buttons.push_back({flags, i, answers[static_cast<size_t>(i)].c_str()});
++    }
++    const SDL_MessageBoxData box{SDL_MESSAGEBOX_INFORMATION | SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT, nullptr, title.c_str(), text.c_str(),
++                                 static_cast<int>(buttons.size()), buttons.data(), nullptr};
++    int chosen = last;
++    if (!SDL_ShowMessageBox(&box, &chosen) || chosen < 0) {
++        return last;
++    }
++    return chosen;
++}
++
++void Tell(const std::string &title, const std::string &text) {
++    if (std::getenv("SATRECOMP_SETUP_ANSWERS")) {
++        fprintf(stderr, "setup: tell \"%s\": %s\n", title.c_str(), text.c_str());
++        return;
++    }
++    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title.c_str(), text.c_str(), nullptr);
++}
++
++// A small window with a bar, there from the first report of progress to the last
++class ProgressWindow {
++public:
++    ~ProgressWindow() {
++        if (m_renderer) {
++            SDL_DestroyRenderer(m_renderer);
++        }
++        if (m_window) {
++            SDL_DestroyWindow(m_window);
++        }
++    }
++    bool Show(const std::string &what, double part) {
++        const uint64_t now = SDL_GetTicks();
++        if (m_window && now - m_shown < 40 && what == m_what) {
++            return true;
++        }
++        m_shown = now;
++        m_what = what;
++        if (!m_window && !SDL_CreateWindowAndRenderer("Astal", 480, 120, 0, &m_window, &m_renderer)) {
++            return true; // (no bar, but on with the work)
++        }
++        bool goOn = true;
++        SDL_Event event;
++        while (SDL_PollEvent(&event)) {
++            goOn = goOn && event.type != SDL_EVENT_QUIT && event.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
++                   !(event.type == SDL_EVENT_KEY_DOWN && event.key.scancode == SDL_SCANCODE_ESCAPE);
++        }
++        const float share = static_cast<float>(std::clamp(part, 0.0, 1.0));
++        SDL_SetRenderDrawColor(m_renderer, 10, 12, 28, 255);
++        SDL_RenderClear(m_renderer);
++        SDL_SetRenderDrawColor(m_renderer, 255, 226, 130, 255);
++        SDL_RenderDebugTextFormat(m_renderer, 24, 30, "%s... %d%%", what.c_str(), static_cast<int>(share * 100));
++        const SDL_FRect frame{24, 54, 432, 20}, bar{26, 56, 428 * share, 16};
++        SDL_RenderRect(m_renderer, &frame);
++        SDL_RenderFillRect(m_renderer, &bar);
++        SDL_RenderDebugText(m_renderer, 24, 90, "Esc: cancel");
++        SDL_RenderPresent(m_renderer);
++        return goOn;
++    }
++
++private:
++    SDL_Window *m_window = nullptr;
++    SDL_Renderer *m_renderer = nullptr;
++    uint64_t m_shown = 0;
++    std::string m_what;
++};
++
++std::string PickFile() {
++    if (const auto test = TestAnswer()) {
++        fprintf(stderr, "setup: file %s\n", test->c_str());
++        return *test;
++    }
++    struct Chosen {
++        std::mutex lock;
++        bool done = false;
++        std::string path;
++    };
++    // (kept until the dialog has answered, whichever of the two ends first)
++    auto *shared = new std::shared_ptr<Chosen>(std::make_shared<Chosen>());
++    const std::shared_ptr<Chosen> chosen = *shared;
++    static const SDL_DialogFileFilter kFilters[] = {{"Disc images", "cue;chd;mds;mdf;iso;bin;img;zip"}, {"All files", "*"}};
++    SDL_ShowOpenFileDialog(
++        [](void *user, const char *const *files, int) {
++            auto *held = static_cast<std::shared_ptr<Chosen> *>(user);
++            {
++                std::lock_guard<std::mutex> hold((*held)->lock);
++                if (!files) {
++                    fprintf(stderr, "File dialog: %s\n", SDL_GetError());
++                } else if (files[0]) {
++                    (*held)->path = files[0];
++                }
++                (*held)->done = true;
++            }
++            delete held;
++        },
++        shared, nullptr, kFilters, static_cast<int>(std::size(kFilters)), nullptr, false);
++    for (;;) {
++        SDL_Event event;
++        while (SDL_PollEvent(&event)) {
++        }
++        {
++            std::lock_guard<std::mutex> hold(chosen->lock);
++            if (chosen->done) {
++                return chosen->path;
++            }
++        }
++        SDL_Delay(16);
++    }
++}
++
++// What the player has made so far, for a portable copy begun later: settings, progress and saves, not the disc
++void CopyOwnFiles(const fs::path &from, const fs::path &to) {
++    std::error_code ec;
++    for (const fs::directory_entry &entry : fs::directory_iterator(from, ec)) {
++        if (entry.is_regular_file(ec)) {
++            fs::copy_file(entry.path(), to / entry.path().filename(), fs::copy_options::skip_existing, ec);
++        }
++    }
++}
++
++} // namespace
++
++InstallerUi WindowUi() {
++    auto window = std::make_shared<std::unique_ptr<ProgressWindow>>();
++    InstallerUi ui;
++    ui.ask = [window](const std::string &title, const std::string &text, const std::vector<std::string> &answers) {
++        window->reset();
++        return Ask(title, text, answers);
++    };
++    ui.tell = [window](const std::string &title, const std::string &text) {
++        window->reset();
++        Tell(title, text);
++    };
++    ui.progress = [window](const std::string &what, double part) {
++        if (!*window) {
++            *window = std::make_unique<ProgressWindow>();
++        }
++        return (*window)->Show(what, part);
++    };
++    return ui;
++}
++
++InstallerUi TerminalUi(bool yesToAll) {
++    InstallerUi ui;
++    ui.ask = [yesToAll](const std::string &title, const std::string &text, const std::vector<std::string> &answers) {
++        const int chosen = yesToAll ? 0 : static_cast<int>(answers.size()) - 1;
++        printf("%s: %s\n-> %s\n", title.c_str(), text.c_str(), answers[static_cast<size_t>(chosen)].c_str());
++        return chosen;
++    };
++    ui.tell = [](const std::string &title, const std::string &text) { printf("%s: %s\n", title.c_str(), text.c_str()); };
++    ui.progress = [](const std::string &, double) { return true; };
++    return ui;
++}
++
++bool RunSetup(bool firstRun) {
++    if (!SDL_Init(SDL_INIT_VIDEO)) {
++        fprintf(stderr, "Astal needs a display to ask for its disc image (or --install FILE): %s\n", SDL_GetError());
++        return false;
++    }
++    struct Quit {
++        ~Quit() {
++            SDL_QuitSubSystem(SDL_INIT_VIDEO);
++        }
++    } quit;
++    if (!IsPortable()) {
++        const std::string account = AccountDataDir().string(), portable = PortableDataDir().string();
++        const int where = Ask("Astal - where to keep the game's data",
++                              "The game's data (your disc, settings and saves) can be kept in one of two places.\n\n"
++                              "This account:\n" + account + "\n\nPortable, next to the program, to take along with it:\n" + portable,
++                              {"This account", "Portable", firstRun ? "Quit" : "Cancel"});
++        if (where == 2) {
++            return false;
++        }
++        if (where == 1) {
++            if (!CanWriteTo(PortableDataDir())) {
++                Tell("Astal", "Nothing can be written next to the program:\n" + portable +
++                                  "\n\nThe data will be kept in this account. (To have it portable, move the program to a folder of your own first.)");
++            } else if (!firstRun) {
++                CopyOwnFiles(AccountDataDir(), PortableDataDir());
++            }
++        }
++    }
++    if (firstRun) {
++        Tell("Astal - your disc", "Astal needs an image of your own disc: Astal (USA), as a .cue, .chd, .mds, .iso, .bin, .img or .zip file.\n\n"
++                                  "It is checked, then copied to:\n" + UserDataDir().string() +
++                                  "\n\nWith a Japanese disc as well, the Japanese voices can be added.");
++    }
++    std::error_code ec;
++    for (;;) {
++        const std::string chosen = PickFile();
++        if (chosen.empty()) {
++            return fs::is_regular_file(InstalledCue(UserDataDir()), ec);
++        }
++        InstallResult result;
++        {
++            const InstallerUi ui = WindowUi();
++            result = InstallDisc(chosen, UserDataDir(), ui);
++        }
++        const bool haveGame = fs::is_regular_file(InstalledCue(UserDataDir()), ec);
++        switch (result.kind) {
++        case InstallResult::Game: Tell("Astal", result.message); return true;
++        case InstallResult::Voices:
++            if (haveGame) {
++                Tell("Astal", result.message);
++                return true;
++            }
++            if (Ask("Astal", result.message + "\n\nThe game itself is played from the USA disc: choose that one now.", {"Choose the USA disc", "Quit"}) != 0) {
++                return false;
++            }
++            break;
++        default:
++            if (Ask(result.kind == InstallResult::Cancelled ? "Astal" : "Astal - this disc image cannot be used", result.message + "\n\n" + chosen,
++                    {"Choose another", firstRun ? "Quit" : "Cancel"}) != 0) {
++                return haveGame;
++            }
++        }
++    }
++}
++
++bool AskDeleteInstall() {
++    if (!SDL_Init(SDL_INIT_VIDEO)) {
++        return false;
++    }
++    const std::string folder = UserDataDir().string();
++    bool done = false;
++    if (Ask("Delete the installed game data?",
++            "This deletes the installed disc (and the Japanese voices, if they are there) from:\n" + folder +
++                "\n\nYour settings, saves and progress stay, and so does the disc image you installed from. You can install again at once.",
++            {"Delete", "Keep"}) == 0) {
++        std::string error;
++        const int removed = DeleteInstall(UserDataDir(), error);
++        Tell("Astal", error.empty() ? "Deleted " + std::to_string(removed) + " files." : error);
++        done = true;
++    }
++    SDL_QuitSubSystem(SDL_INIT_VIDEO);
++    return done;
++}
++
++} // namespace port
+diff --git a/port/setup.h b/port/setup.h
+new file mode 100644
+index 0000000..2cb8ca3
+--- /dev/null
++++ b/port/setup.h
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: GPL-3.0-only
++// The installer as the player meets it: a few questions, a file dialog and a bar that fills (installer.h does the work).
++#pragma once
++
++#include "installer.h"
++
++namespace port {
++
++// Answers for tests with no one to ask (SATRECOMP_SETUP_ANSWERS, separated by '|'): what each question or file dialog is
++// answered with, in turn (the place of an answer, or a file's path; nothing left: the last answer, or no file)
++InstallerUi WindowUi();
++InstallerUi TerminalUi(bool yesToAll);
++
++// Asks where the data is to be kept (the first time) and for a disc image until one is installed or the player gives up.
++// True: there is a game disc installed
++bool RunSetup(bool firstRun);
++// Asks, then takes out the installed disc and voices. True: it was done
++bool AskDeleteInstall();
++
++} // namespace port
+diff --git a/port/windows.manifest b/port/windows.manifest
+new file mode 100644
+index 0000000..c849781
+--- /dev/null
++++ b/port/windows.manifest
+@@ -0,0 +1,17 @@
++<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
++<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
++  <assemblyIdentity type="win32" name="Astal.Port" version="1.0.0.0"/>
++  <application xmlns="urn:schemas-microsoft-com:asm.v3">
++    <windowsSettings>
++      <!-- file names are UTF-8 everywhere in the program -->
++      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
++      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
++      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
++    </windowsSettings>
++  </application>
++  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
++    <application>
++      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
++    </application>
++  </compatibility>
++</assembly>
+diff --git a/port/windows.rc b/port/windows.rc
+new file mode 100644
+index 0000000..d03c4f8
+--- /dev/null
++++ b/port/windows.rc
+@@ -0,0 +1,2 @@
++// SPDX-License-Identifier: GPL-3.0-only
++1 24 "windows.manifest"
+diff --git a/recomp-common/menu.cpp b/recomp-common/menu.cpp
+index a1c59b2..f1b0fe0 100644
+--- a/recomp-common/menu.cpp
++++ b/recomp-common/menu.cpp
+@@ -194,7 +194,9 @@ void Menu::Fill() {
+         // (the page's own Speed and Mute rows first)
+         for (const MenuPage &page : m_config.pages) {
+             for (const MenuRow::Kind kind : page.name == m_page ? page.rows : std::vector<MenuRow::Kind>()) {
+-                if (kind == MenuRow::Speed && !m_config.speeds.empty()) {
++                if (kind == MenuRow::Save || kind == MenuRow::Load || kind == MenuRow::Slot) {
++                    m_rows.push_back({kind == MenuRow::Save ? kRowSave : kind == MenuRow::Load ? kRowLoad : kRowSlot, 0, ""});
++                } else if (kind == MenuRow::Speed && !m_config.speeds.empty()) {
+                     m_rows.push_back({kRowSpeed, 0, ""});
+                 } else if (kind == MenuRow::Mute && m_config.muted && m_config.setMuted) {
+                     m_rows.push_back({kRowMute, 0, ""});
+diff --git a/recomp-common/menu.h b/recomp-common/menu.h
+index 8a6f5f8..49bf1e3 100644
+--- a/recomp-common/menu.h
++++ b/recomp-common/menu.h
+@@ -79,7 +79,8 @@ struct MenuPage {
+     std::string parent;      // the page its row is on ("": the first page)
+     std::string description; // what its row says ("": "The page of <name> choices.")
+     bool counts = true;      // its row says how many of its features are on
+-    // Speed and Mute rows at the top of this page, rather than on the first page (other kinds are left out here)
++    // Rows of the first page's kinds at the top of this page rather than there: Save, Load, Slot, Speed and Mute (others
++    // are left out here)
+     std::vector<MenuRow::Kind> rows = {};
+ };
+ 
+@@ -136,6 +137,11 @@ public:
+     // the player was on are kept where they still exist.
+     void Configure(MenuConfig config);
+     void Open();
++    // To the first row of the first page, for the next time it is opened
++    void Home() {
++        m_page.clear();
++        m_selected = 0;
++    }
+     void Close() {
+         m_open = false;
+     }
+diff --git a/runtime/game.cpp b/runtime/game.cpp
+index 3837a44..000bf29 100644
+--- a/runtime/game.cpp
++++ b/runtime/game.cpp
+@@ -22,6 +22,22 @@ Game &TheGame() {
+     return game;
+ }
+ 
++Host &TheHost() {
++    static Host host;
++    return host;
++}
++namespace {
++    HostRequest g_hostRequest = HostRequest::None;
++} // namespace
++void AskHost(HostRequest request) {
++    g_hostRequest = request;
++}
++HostRequest TakeHostRequest() {
++    const HostRequest request = g_hostRequest;
++    g_hostRequest = HostRequest::None;
++    return request;
++}
++
+ uint8_t *Ram(uint32_t address) {
+     if ((address & 0xC6000000u) == 0x06000000u) {
+         return g_ramHigh ? g_ramHigh + (address & 0xFFFFFu) : nullptr;
+diff --git a/runtime/game.h b/runtime/game.h
+index a731ad5..e766b04 100644
+--- a/runtime/game.h
++++ b/runtime/game.h
+@@ -149,7 +149,22 @@ struct Game {
+     // tick (video cutscenes, pause, or scene cuts).
+     uint64_t (*commandIdentity)(uint32_t vdp1Address) = nullptr;
+     bool (*disallowInterpolation)() = nullptr;
++    // Whether the game itself is paused (its own pause screen is up), and whether what makes the game harder or
++    // easier may be changed now (its title screen, not a game under way). Not given: never, and always.
++    bool (*paused)() = nullptr;
++    bool (*mayChangeDifficulty)() = nullptr;
+ };
++
++// What the program around the game offers a game's own menus (a title screen's Continue and Quit), and what the
++// player chose there. Off in headless runs, so that those are the original game's.
++struct Host {
++    bool menus = false;     // the game's sources may add to its own menus
++    bool quickSave = false; // there is a quick save to go on from
++};
++Host &TheHost();
++enum class HostRequest { None, Continue, Quit };
++void AskHost(HostRequest request);
++HostRequest TakeHostRequest(); // (once: None after it)
+ // Filled in by RegisterGame (lift.h)
+ Game &TheGame();
+ 
