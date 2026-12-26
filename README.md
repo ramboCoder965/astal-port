@@ -1,6 +1,6 @@
 # Astal — Native PC Port (Linux, Windows & macOS)
 
-A native Windows, Linux, and macOS port of **Astal** (Sega Saturn, USA `1S` / `2S` / `3S` pressings) built by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a hardware-level runtime powered by [satrecomp](https://github.com/tmcleroy/satrecomp) and SDL 3.
+A native Windows, Linux, and macOS port of **Astal** (Sega Saturn) built by **static recompilation**: the game's SH-2 machine code is translated ahead of time to C++ and compiled against a hardware-level runtime powered by [satrecomp](https://github.com/tmcleroy/satrecomp) and SDL 3. I created this because Astal was one of my favorite games growing up, and I find it extremely nostalgic. Saturn emulation is always annoying (at least I find a lot of the emulators annoying to use in various ways) so I decided to create this, and also to see how AI ports are made. I may also at some point decompile the game, but that's not the point of this app currently.
 
 **This repository holds no game data, disc images, Saturn BIOS or generated game code.** The release builds hold no files from the disc either, but they do contain the game's program code, translated to machine code for your computer: that is what makes them a native port. You need your own disc image of **Astal (USA)** to play.
 
@@ -8,18 +8,9 @@ A native Windows, Linux, and macOS port of **Astal** (Sega Saturn, USA `1S` / `2
 
 ## Supported Disc Images
 
-Any image of **Astal (USA)** can be installed: `.cue` with its `.bin` files, `.chd`, `.mds`/`.mdf`, `.iso`, `.bin`, `.img`, or a `.zip` of one.
+All three USA pressings of **Astal (USA)** (`1S`, `2S`, and `3S`) are supported (REDUMP files preferably, however the app will hash files on any disc dump presented). CHD files are supported too, as are `.cue`, `.mds`, `.iso`, `.bin`, `.img` and a `.zip` of any of these.
 
-- A standard image (`1S`, `2S` or `3S`) is recognised by the SHA-256 of both tracks, below. Track 1, with all of the game, is the same on all three.
-- Any other image is looked at by its files. If a few small key files are right, you are asked whether to check every file on it in full; if all of them match, it is installed.
-- A **Japanese** disc (*Kisuishou Densetsu Astal*) cannot be played by itself, but its voices and songs can be added to the USA game.
-
-| Pressing | Track | Expected SHA-256 |
-|---|---|---|
-| `1S` / `2S` / `3S` | Track 1 (Data, 615,464,304 B) | `7a5292f0f1752adde56e469828476caa5d0f20201c0bc93449113e2e04acbea0` |
-| `1S` | Track 2 (Audio, 21,344,400 B) | `acc51add11ebb6c00c5e301b328171de12a3b22419dc6e03320cc4c72cee5130` |
-| `2S` | Track 2 (Audio, 21,344,400 B) | `78ce7735aa40496b25f107b0fd8ff4bb894c109f06625e7cdad0a949ee0666bf` |
-| `3S` | Track 2 (Audio, 21,344,400 B) | `f183038bcb718d53055a2345ab6b169ce963d8fc3f3f39c8904c6cd8afa84e81` |
+A **Japanese** disc can't be played by itself, but its voices and songs can be added to the USA game.
 
 ### Installing
 
@@ -30,8 +21,6 @@ Any image of **Astal (USA)** can be installed: `.cue` with its `.bin` files, `.c
 3. **Japanese voices (optional):** `Settings > Game data > Install a disc...`, choose the Japanese disc, then `Settings > Audio > Voices`.
 
 `Settings > Game data > Delete installed data...` takes the disc and the voices out again, to make room or to install anew. Settings and saves stay.
-
-From a terminal: `--install FILE` (with `--yes` to agree to the full check), `--delete-install`, `--portable`, `--verify-disc FILE`, or `--disc FILE` to play an image without installing it.
 
 ---
 
@@ -123,16 +112,6 @@ Every enhancement defaults to **Off** so the out-of-the-box experience matches o
 - **Developer debug display:** Toggles the resident debug overlay live
 - **Unlock Secret Mode and Stage Select:** Enables Secret Mode and Stage Select on the normal title screen without entering the two-controller button codes
 - **Skip opening logos:** Skips `APT.BIN` and soft-reset logos straight to the title screen
-
-### Useful Command-Line Options
-- `--disc <path>` — Play this disc image without installing it
-- `--verify-disc <path>` — Verify a `.cue` disc image against the known SHA-256 hashes and exit
-- `--video gpu|d3d11|software` — Choose SDL GPU (Vulkan/D3D12), Windows Direct3D 11 (`d3d11`), or software renderer
-- `--widescreen` / `--aspect 16:9|16:10|4:3` — Launch in widescreen
-- `--features key=val,...` — Override feature settings (e.g. `--features frame_rate=120,vsync=On`)
-- `--headless --mute --frames N --movie <path>` — Deterministic headless replay for testing
-
----
 
 ## Building from Source
 
