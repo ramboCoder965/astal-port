@@ -1,0 +1,53 @@
+name: Release smoke test
+
+# Starts the published builds on clean machines, without any disc: that they load, and know their options.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Download, verify and start Astal.app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ github.event.release.tag_name }}" --repo "$GITHUB_REPOSITORY" --pattern 'astal-macos-*.zip'
+          ditto -x -k astal-macos-*.zip .
+          codesign --verify --deep --strict --verbose=2 Astal.app
+          lipo -info Astal.app/Contents/MacOS/astal
+          Astal.app/Contents/MacOS/astal --list-features
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Download and start the Linux build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ github.event.release.tag_name }}" --repo "$GITHUB_REPOSITORY" --pattern 'astal-linux-*.tar.gz'
+          tar -xzf astal-linux-*.tar.gz
+          ./astal-linux-x86_64/astal --list-features
+          mkdir -p "$HOME/bin" && ln -s "$PWD/astal-linux-x86_64/astal" "$HOME/bin/astal" && "$HOME/bin/astal" --list-features > /dev/null
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Download and start the Windows build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ github.event.release.tag_name }}" --repo "$GITHUB_REPOSITORY" --pattern 'astal-windows-*.zip'
+          unzip -q astal-windows-*.zip
+          ./astal-windows-x86_64/astal.exe --list-features

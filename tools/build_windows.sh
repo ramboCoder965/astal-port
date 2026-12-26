@@ -9,7 +9,7 @@ if [ -d third_party/eval/SDL ]; then
         -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="$root/work/deps/SDL-windows" \
         -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF
-    cmake --build build/SDL-windows --parallel 4
+    cmake --build build/SDL-windows --parallel "${JOBS:-4}"
     cmake --install build/SDL-windows
 elif [ ! -d "$root/work/deps/SDL-windows/lib/cmake/SDL3" ]; then
     echo "Missing third_party/eval/SDL and prebuilt work/deps/SDL-windows" >&2
@@ -18,7 +18,7 @@ fi
 if [ -d third_party/eval/zlib ]; then
     cmake -S third_party/eval/zlib -B build/zlib-windows -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DCMAKE_BUILD_TYPE=Release
-    cmake --build build/zlib-windows --target zlibstatic --parallel 4
+    cmake --build build/zlib-windows --target zlibstatic --parallel "${JOBS:-4}"
     cmake -E copy third_party/eval/zlib/zlib.h build/zlib-windows/zlib.h
     zlib_include="$root/build/zlib-windows"
     zlib_lib="$root/build/zlib-windows/libzlibstatic.a"
@@ -37,7 +37,7 @@ cmake -S third_party/eval/satrecomp -B build/astal-windows -G Ninja \
     -DSDL3_DIR="$root/work/deps/SDL-windows/lib/cmake/SDL3" \
     -DZLIB_INCLUDE_DIR="$zlib_include" \
     -DZLIB_LIBRARY="$zlib_lib"
-cmake --build build/astal-windows --parallel 4
+cmake --build build/astal-windows --parallel "${JOBS:-4}"
 if [ -n "${ASTAL_MINGW_ROOT:-}" ]; then
     compiler="$ASTAL_MINGW_ROOT/bin/x86_64-w64-mingw32-g++-posix"
 else

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build portable Linux (.tar.gz) and Windows (.zip) release archives and scan them for game data."""
+"""Build portable Linux (.tar.gz), Windows (.zip) and macOS (.zip) release archives and scan them for game data."""
 import argparse
 import hashlib
 import os
@@ -17,7 +17,7 @@ from package_check import scan_target
 
 LINUX_LAUNCHER_SCRIPT = """#!/bin/sh
 set -eu
-DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DIR=$(dirname -- "$(readlink -f -- "$0")")
 export LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 exec "$DIR/bin/astal" "$@"
 """
@@ -50,7 +50,7 @@ echo "Installed Astal to: $DEST"
 echo "Launcher symlink:   $BIN_DIR/astal"
 echo "Desktop entry:      $APP_DIR/astal.desktop"
 echo ""
-echo "Starting Astal (select your Astal USA 1S/2S/3S .cue or .zip disc image when prompted)..."
+echo "Starting Astal (choose your Astal USA disc image when asked)..."
 exec "$DEST/astal" "$@"
 """
 
@@ -82,7 +82,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
 echo.
 echo Installed Astal to: %DEST%
 echo Created Desktop and Start Menu shortcuts.
-echo Starting Astal (select your Astal USA 1S/2S/3S .cue or .zip disc image when prompted)...
+echo Starting Astal (choose your Astal USA disc image when asked)...
 start "" "%DEST%\\astal.exe"
 endlocal
 """
@@ -101,6 +101,7 @@ COMMON_DOCS = (
 )
 
 LINUX_LICENSES = (
+    'licenses/LLVM-Apache-2.0-with-exceptions.txt',
     'licenses/SDL3-zlib.txt',
     'licenses/zlib.txt',
     'licenses/libchdr-BSD-3-Clause.txt',
@@ -251,12 +252,73 @@ def package_windows(root, windows_build, out_dir, archive_stem='astal-windows-x8
     return archive_path, report
 
 
+MACOS_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Astal</string>
+    <key>CFBundleDisplayName</key><string>Astal</string>
+    <key>CFBundleIdentifier</key><string>com.astal.port</string>
+    <key>CFBundleExecutable</key><string>astal</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>VERSION</string>
+    <key>CFBundleVersion</key><string>VERSION</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+</dict>
+</plist>
+"""
+
+
+def package_macos(root, binaries, sdl_framework, out_dir, rcodesign, version, archive_stem='astal-macos-universal', disc_dir=None):
+    """Astal.app from the Macs' two binaries, made on any system: joined into one and signed ad hoc by rcodesign."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = out_dir / f'{archive_stem}.zip'
+    with tempfile.TemporaryDirectory(prefix='stage-macos-') as tmp:
+        app = Path(tmp) / 'Astal.app'
+        contents = app / 'Contents'
+        (contents / 'MacOS').mkdir(parents=True)
+        (contents / 'Frameworks').mkdir()
+        binary = contents / 'MacOS' / 'astal'
+        subprocess.run([str(rcodesign), 'macho-universal-create', '--output', str(binary), *map(str, binaries)], check=True)
+        binary.chmod(0o755)
+        shutil.copytree(sdl_framework, contents / 'Frameworks' / 'SDL3.framework', symlinks=True,
+                        ignore=shutil.ignore_patterns('Headers', 'INSTALL.md', 'README.md', 'CMake'))
+        (contents / 'Info.plist').write_text(MACOS_PLIST.replace('VERSION', version), encoding='utf-8')
+        copy_common_files(root, contents / 'Resources', LINUX_LICENSES)
+        subprocess.run([str(rcodesign), 'sign', str(app)], check=True)
+        with zipfile.ZipFile(archive_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for item in sorted(app.rglob('*')):
+                name = item.relative_to(tmp).as_posix()
+                if item.is_symlink():
+                    info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+                    info.create_system = 3
+                    info.external_attr = (stat.S_IFLNK | 0o755) << 16
+                    zf.writestr(info, os.readlink(item))
+                elif item.is_file():
+                    zf.write(item, arcname=name)
+    report = scan_target(archive_path, disc_dir=disc_dir)
+    if not report['clean']:
+        archive_path.unlink(missing_ok=True)
+        raise RuntimeError(f'macOS archive failed hygiene scan: {report["findings"]}')
+    return archive_path, report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--platform', choices=('all', 'linux', 'windows'), default='all')
+    parser.add_argument('--platform', choices=('all', 'linux', 'windows', 'macos'), default='all',
+                        help='all: Linux and Windows (macOS needs --macos-build)')
     parser.add_argument('--linux-build', type=Path, default=Path('build/astal-dev'))
     parser.add_argument('--sdl-lib-dir', type=Path, default=Path('work/deps/SDL/lib'))
     parser.add_argument('--windows-build', type=Path, default=Path('build/astal-windows'))
+    parser.add_argument('--macos-build', type=Path, action='append', default=[],
+                        help='a folder with a macOS astal (once for each kind of Mac: tools/build_portable.sh)')
+    parser.add_argument('--macos-sdl', type=Path,
+                        default=Path('work/deps/SDL-dmg/SDL3/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework'))
+    parser.add_argument('--rcodesign', type=Path, help='rcodesign, which signs the app (default: the one in work/deps)')
+    parser.add_argument('--version', default='1.0')
     parser.add_argument('--out-dir', type=Path, default=Path('work/release'))
     parser.add_argument('--verify-disc-dir', type=Path, help='extracted disc directory for hash hygiene scan')
     parser.add_argument('--no-strip', action='store_true', help='do not strip release binaries')
@@ -285,6 +347,15 @@ def main(argv=None):
             strip_tool='' if args.no_strip else None,
             disc_dir=args.verify_disc_dir,
         )
+        produced.append((archive, report))
+        print(f'PACKAGED {archive} ({archive.stat().st_size:,} bytes, clean={report["clean"]}, files={report["scanned_files"]})')
+
+    if args.macos_build:
+        rcodesign = args.rcodesign or next(iter(sorted(Path('work/deps/rcodesign').glob('**/rcodesign'))), None)
+        if not rcodesign or not Path(rcodesign).is_file():
+            parser.error('--rcodesign is needed for macOS')
+        archive, report = package_macos(root, [folder / 'astal' for folder in args.macos_build], args.macos_sdl, args.out_dir,
+                                        rcodesign, args.version, disc_dir=args.verify_disc_dir)
         produced.append((archive, report))
         print(f'PACKAGED {archive} ({archive.stat().st_size:,} bytes, clean={report["clean"]}, files={report["scanned_files"]})')
 

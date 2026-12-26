@@ -1,11 +1,13 @@
 """Tests for Linux and Windows release packaging."""
+import os
 from pathlib import Path
+import subprocess
 import tarfile
 import tempfile
 import unittest
 import zipfile
 
-from package_release import WINDOWS_REQUIRED_DLLS, package_linux, package_windows
+from package_release import LINUX_LAUNCHER_SCRIPT, WINDOWS_REQUIRED_DLLS, package_linux, package_windows
 
 
 class PackageReleaseTests(unittest.TestCase):
@@ -20,6 +22,7 @@ class PackageReleaseTests(unittest.TestCase):
             'SDL3-zlib.txt',
             'zlib.txt',
             'libchdr-BSD-3-Clause.txt',
+            'LLVM-Apache-2.0-with-exceptions.txt',
             'GCC-Runtime-Library-Exception-3.1.txt',
         ):
             (root / 'licenses' / name).write_text(f'License {name}\n', encoding='utf-8')
@@ -59,6 +62,19 @@ class PackageReleaseTests(unittest.TestCase):
             self.assertIn('astal-linux-x86_64/LICENSE', names)
             self.assertIn('astal-linux-x86_64/THIRD_PARTY_NOTICES.md', names)
             self.assertIn('astal-linux-x86_64/licenses/SDL3-zlib.txt', names)
+
+    def test_linux_launcher_works_through_a_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'some where'
+            (folder / 'bin').mkdir(parents=True)
+            (folder / 'astal').write_text(LINUX_LAUNCHER_SCRIPT, encoding='utf-8')
+            (folder / 'bin' / 'astal').write_text('#!/bin/sh\necho "$1 $LD_LIBRARY_PATH"\n', encoding='utf-8')
+            for file in ('astal', 'bin/astal'):
+                (folder / file).chmod(0o755)
+            link = Path(tmp) / 'link'
+            link.symlink_to(folder / 'astal')
+            output = subprocess.check_output([str(link), 'word'], text=True, env={'PATH': os.environ['PATH']})
+            self.assertEqual(output.strip(), f'word {folder.resolve()}/lib')
 
     def test_package_windows_zip_layout_and_hygiene(self):
         with tempfile.TemporaryDirectory() as tmp:
