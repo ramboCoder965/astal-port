@@ -18,7 +18,7 @@ mkdir -p "$out/tools" "$ZIG_GLOBAL_CACHE_DIR"
 # (the same sums on every processor: no fused multiply-add)
 flags="-ffp-contract=off -fno-sanitize=undefined"
 case "$kind" in
-linux) target="x86_64-linux-gnu.2.35"; flags="$flags -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu" ;;
+linux) target="x86_64-linux-gnu.2.35"; flags="$flags -ffile-prefix-map=$root=. -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu" ;;
 macos-arm64) target="aarch64-macos.13.0" ;;
 macos-x86_64) target="x86_64-macos.13.0" ;;
 *) echo "Unknown build: $kind" >&2; exit 2 ;;
@@ -34,9 +34,13 @@ wrap ranlib ranlib
 common="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DCMAKE_C_COMPILER=$out/tools/cc -DCMAKE_CXX_COMPILER=$out/tools/c++
     -DCMAKE_AR=$out/tools/ar -DCMAKE_RANLIB=$out/tools/ranlib"
 case "$kind" in
+linux)
+    # (the program finds its SDL beside it: bin/astal, lib/libSDL3.so.0)
+    common="$common -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=\$ORIGIN/../lib"
+    ;;
 macos-*)
     common="$common -DCMAKE_SYSTEM_NAME=Darwin -DCMAKE_SYSTEM_PROCESSOR=${kind#macos-} -DCMAKE_OSX_SYSROOT= -DCMAKE_OSX_DEPLOYMENT_TARGET=
-        -DCMAKE_INSTALL_NAME_TOOL=/bin/true -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=NEVER"
+        -DCMAKE_INSTALL_NAME_TOOL=/bin/true -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=NEVER -DCMAKE_EXE_LINKER_FLAGS=-s"
     ;;
 esac
 
@@ -47,7 +51,12 @@ zlib=$(find "$out/zlib" -maxdepth 1 -name '*.a' | head -1)
 
 if [ "$kind" = linux ]; then
     cmake -S third_party/eval/SDL -B "$out/SDL-build" $common -DCMAKE_INSTALL_PREFIX="$out/SDL" -DCMAKE_INSTALL_LIBDIR=lib \
-        -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF > "$out/SDL.log"
+        -DCMAKE_LIBRARY_ARCHITECTURE=x86_64-linux-gnu -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF > "$out/SDL.log"
+    # (SDL leaves out what it does not find here, and says no more: none of these may be missing)
+    for driver in 'Video drivers:.*wayland' 'Video drivers:.*x11' 'GPU drivers:.*vulkan' 'Audio drivers:.*alsa' 'Audio drivers:.*pipewire' \
+        'Audio drivers:.*pulseaudio' 'Joystick drivers:.*hidapi'; do
+        grep -q "$driver" "$out/SDL.log" || { echo "SDL would be built without $driver" >&2; exit 1; }
+    done
     cmake --build "$out/SDL-build" --parallel "$jobs" >> "$out/SDL.log"
     cmake --install "$out/SDL-build" >> "$out/SDL.log"
     sdl="$out/SDL/lib/cmake/SDL3"

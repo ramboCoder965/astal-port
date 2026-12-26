@@ -183,6 +183,7 @@ def package_linux(root, linux_build, sdl_lib_dir, out_dir, archive_stem='astal-l
 
         dst_sdl = stage_root / 'lib' / 'libSDL3.so.0'
         shutil.copy2(sdl_so, dst_sdl)
+        maybe_strip(dst_sdl, strip_tool)
         dst_sdl.chmod(0o755)
 
         launcher = stage_root / 'astal'
