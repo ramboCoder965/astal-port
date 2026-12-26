@@ -1,6 +1,6 @@
 # Milestone status
 
-Work continues on `master` in this folder; the helper worktree was merged and removed on 2026-12-02. The pre-release tasks in `PLAN.md` are done; next: the owner's checks.
+Work continues on `main`, the only branch, in this folder; the helper worktree was merged and removed on 2026-12-02. The pre-release tasks in `PLAN.md` are done; next: the owner's checks.
 
 - 0 — done: hash table, complete file sizes, three-pressing comparisons, canonical 3S choice and article review recorded; survey tests pass and Git metadata writes now work. BIOS first-read behavior remains a milestone 1 tracing follow-up.
 - 1 — done: satrecomp selected and slave BIOS mask bug corrected; Linux and Windows builds link, boot frames match across Linux and Wine, and owner confirmed boot captures display Astal's opening artwork (`mode 02` `APT.BIN`; satrecomp HLE BIOS skips the Saturn BIOS Sega-logo sequence).
