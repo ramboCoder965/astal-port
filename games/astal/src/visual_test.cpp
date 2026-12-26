@@ -240,12 +240,11 @@ void VisualTestOnState(satrecomp::Archive &ar) {
 void VisualTestOnFrame() {
     const uint16_t mode = satrecomp::Ram16(kModeWord);
     if (IsInvulnerableActive() && (mode == 5 || mode == 6)) {
-        uint8_t *curHp = satrecomp::Ram(kCurrentHpByte);
-        uint8_t *maxHp = satrecomp::Ram(kMaxHpByte);
-        if (curHp && maxHp && *maxHp > 0 && *curHp < *maxHp) {
-            *curHp = *maxHp;
+        uint8_t *curHp = satrecomp::Ram(kAstalHpByte);
+        if (curHp && *curHp < 3) {
+            *curHp = 3;
         }
-        if (uint8_t *lives = satrecomp::Ram(kReserveLivesByte); lives && *lives < 3) {
+        if (uint8_t *lives = satrecomp::Ram(kLivesByte); lives && *lives < 3) {
             *lives = 3;
         }
         satrecomp::SetRam32(kContinuesUsedLong, 0);

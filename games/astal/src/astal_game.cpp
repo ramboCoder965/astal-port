@@ -5,7 +5,9 @@
 #include "addresses.h"
 #include "game.h"
 #include "lift.h"
+#include "player_health.h"
 #include "state.h"
+#include "title_menu.h"
 #include "visual_test.h"
 
 #include <algorithm>
@@ -25,7 +27,6 @@ bool g_vhsTriggered = false;
 bool g_skipLogosTriggered = false;
 bool g_debugWasEnabled = false;
 bool g_unlockWasEnabled = false;
-bool g_jpWasEnabled = false;
 int g_prevExtraLivesChoice = 0;
 bool g_extraLivesWasEnabled = false;
 bool g_extraLivesAppliedForRun = false;
@@ -141,10 +142,20 @@ bool DisallowInterpolation() {
         return true;
     }
     // When gameplay is paused, hold the paused frame without interpolation.
-    if ((mode == 5 || mode == 6) && satrecomp::Ram32(astal::kPauseFlagLong) != 0) {
+    if ((mode == 5 || mode == 6) && satrecomp::Ram16(astal::kPausedWord) != 0) {
         return true;
     }
     return false;
+}
+
+bool Paused() {
+    const uint16_t mode = satrecomp::Ram16(astal::kModeWord);
+    return (mode == 5 || mode == 6) && satrecomp::Ram16(astal::kPausedWord) == 1;
+}
+
+bool MayChangeDifficulty() {
+    const uint16_t mode = satrecomp::Ram16(astal::kModeWord);
+    return mode != 5 && mode != 6;
 }
 
 // Explicit per-mode, per-stage widescreen policy table (Milestone 6).
@@ -387,10 +398,11 @@ void OnState(satrecomp::Archive &ar) {
     ar.Pod(g_skipLogosTriggered);
     ar.Pod(g_debugWasEnabled);
     ar.Pod(g_unlockWasEnabled);
-    ar.Pod(g_jpWasEnabled);
     ar.Pod(g_prevExtraLivesChoice);
     ar.Pod(g_extraLivesWasEnabled);
     ar.Pod(g_extraLivesAppliedForRun);
+    astal::PlayerHealthOnState(ar);
+    astal::TitleMenuOnState(ar);
     astal::VisualTestOnState(ar);
 }
 
@@ -407,16 +419,22 @@ void OnFrame() {
     g_prevStage = stage;
 
     ApplyWidescreenHooks();
+    astal::PlayerHealthOnFrame();
+    astal::TitleMenuOnFrame();
+
+    // (the game's own difficulty, 1 to 7: chosen here, it is kept, which the Options screen's choice is not)
+    if (const int difficulty = satrecomp::FeatureValue("game_difficulty"); difficulty > 0 && mode == 8) {
+        satrecomp::SetRam32(astal::kDifficultyLong, static_cast<uint32_t>(std::clamp(difficulty, 1, 7)));
+    }
 
     const bool altTitleOn = satrecomp::FeatureOn("alt_title");
     const bool vhsLogoOn = satrecomp::FeatureOn("vhs_logo");
     const bool skipLogosOn = satrecomp::FeatureOn("skip_logos");
     const bool debugOn = satrecomp::FeatureOn("debug_display");
     const bool unlockOn = satrecomp::FeatureOn("unlock_stage_select");
-    const bool jpOn = satrecomp::FeatureOn("jp_difficulty");
     const int extraLivesChoice = satrecomp::FeatureValue("extra_lives");
-    const bool anyEnabled = altTitleOn || vhsLogoOn || skipLogosOn || debugOn || unlockOn || jpOn || (extraLivesChoice > 0);
-    if (!anyEnabled && !g_debugWasEnabled && !g_unlockWasEnabled && !g_jpWasEnabled && !g_extraLivesWasEnabled) {
+    const bool anyEnabled = altTitleOn || vhsLogoOn || skipLogosOn || debugOn || unlockOn || (extraLivesChoice > 0);
+    if (!anyEnabled && !g_debugWasEnabled && !g_unlockWasEnabled && !g_extraLivesWasEnabled) {
         g_prevMode = mode;
         return;
     }
@@ -477,33 +495,6 @@ void OnFrame() {
         g_unlockWasEnabled = false;
     }
 
-    if (jpOn) {
-        if (mode == 5 || mode == 6) {
-            uint8_t *maxHp = satrecomp::Ram(astal::kMaxHpByte);
-            uint8_t *curHp = satrecomp::Ram(astal::kCurrentHpByte);
-            if (maxHp && curHp && *maxHp == 3) {
-                *maxHp = 5;
-                if (*curHp > 0 && *curHp <= 3) {
-                    *curHp = static_cast<uint8_t>(*curHp + 2);
-                }
-            }
-            satrecomp::SetRam32(astal::kContinuesUsedLong, 0);
-            g_jpWasEnabled = true;
-        }
-    } else if (g_jpWasEnabled) {
-        if (mode == 5 || mode == 6) {
-            uint8_t *maxHp = satrecomp::Ram(astal::kMaxHpByte);
-            uint8_t *curHp = satrecomp::Ram(astal::kCurrentHpByte);
-            if (maxHp && curHp && *maxHp == 5) {
-                *maxHp = 3;
-                if (*curHp > 3) {
-                    *curHp = 3;
-                }
-            }
-        }
-        g_jpWasEnabled = false;
-    }
-
     // Extra starting lives (5..25): overrides the USA/Options cap of 5 lives without freezing life loss.
     if ((mode != 5 && mode != 6) || modeState < 2) {
         g_extraLivesAppliedForRun = false;
@@ -512,7 +503,7 @@ void OnFrame() {
         const uint8_t targetLives = static_cast<uint8_t>(std::clamp(4 + extraLivesChoice, 5, 25));
         satrecomp::SetRam32(astal::kLivesSettingLong, static_cast<uint32_t>(targetLives));
         if ((mode == 5 || mode == 6) && modeState >= 2) {
-            uint8_t *lives = satrecomp::Ram(astal::kReserveLivesByte);
+            uint8_t *lives = satrecomp::Ram(astal::kLivesByte);
             const bool raisedLive = (extraLivesChoice != g_prevExtraLivesChoice);
             if (lives && (!g_extraLivesAppliedForRun || raisedLive)) {
                 *lives = targetLives;
@@ -567,18 +558,21 @@ void satrecomp::RegisterGame() {
         "Unlocks Secret Mode (99 lives, hidden sound test tracks) and Stage Select on the title screen without entering the two-controller button codes.",
         0,
     });
+    astal::RegisterPlayerHealth();
     game.features.push_back({
-        "jp_difficulty",
-        "Extras",
-        "Japanese difficulty",
-        "Uses the Japanese Saturn release's gentler balance: 5 life points (apples) and unlimited continues instead of the USA release's 3 life points and 1 continue.",
+        "game_difficulty",
+        "Difficulty",
+        "Game difficulty (1-7)",
+        "The same setting as DIFFICULTY in the game's own Options, kept from one day to the next. Default leaves it to the "
+        "Options screen.",
         0,
+        {"Default", "1", "2", "3", "4", "5", "6", "7"},
     });
     game.features.push_back({
         "extra_lives",
-        "Extras",
+        "Difficulty",
         "Starting lives (5-25)",
-        "Increases starting reserve lives beyond the original Options maximum of 5, up to 25 lives. Default (Off) keeps the original 3 lives. Takes effect on new game or immediately when raised mid-stage without freezing life loss.",
+        "More lives to start with than the game's own Options allow, up to 25.",
         0,
         {"Default", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25"},
     });
@@ -589,6 +583,7 @@ void satrecomp::RegisterGame() {
         "Skips the opening artwork (APT.BIN) and soft-reset Sega logo (R91.BIN) straight to the title screen (takes effect on next boot or soft reset).",
         0,
     });
+    astal::RegisterTitleMenu();
     astal::RegisterVisualTest();
     satrecomp::RegisterLifts(kSpriteIdentityLifts, sizeof(kSpriteIdentityLifts) / sizeof(kSpriteIdentityLifts[0]));
 
@@ -599,4 +594,6 @@ void satrecomp::RegisterGame() {
     game.widescreenAdjustQuad = AdjustAstalHudQuad;
     game.commandIdentity = QueryCommandIdentity;
     game.disallowInterpolation = DisallowInterpolation;
+    game.paused = Paused;
+    game.mayChangeDifficulty = MayChangeDifficulty;
 }
